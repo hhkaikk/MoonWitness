@@ -123,7 +123,12 @@ def main():
         "components",
         {"shipping": {"method": "pickup"}, "backupShipping": {"method": "courier"}},
     )
-    print("Verified four request witnesses, all 100 quantities, the repair, and malformed input handling.")
+    check_order_witness(
+        entry,
+        "batch",
+        {"lines": [{"sku": "A17", "quantity": 2}, {"sku": "A17", "quantity": 1}]},
+    )
+    print("Verified five request witnesses, all 100 quantities, the repair, and malformed input handling.")
 
 
 if __name__ == "__main__":

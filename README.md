@@ -50,6 +50,16 @@ moon run cmd/cli -- request examples/orders-components-old.json examples/orders-
 {"status":"incompatible","witness":{"backupShipping":{"method":"courier"},"shipping":{"method":"pickup"}}}
 ```
 
+批量订单至少要有两条明细。即使只有一条触发新版限制，工具也会补齐另一条，生成能够通过旧版校验的完整请求。
+
+```sh
+moon run cmd/cli -- request examples/orders-batch-old.json examples/orders-batch-new.json /orders post
+```
+
+```json
+{"status":"incompatible","witness":{"lines":[{"sku":"A17","quantity":2},{"sku":"A17","quantity":1}]}}
+```
+
 使用 `schema SOURCE.json TARGET.json` 时检查源 Schema 是否包含于目标 Schema。使用 `request OLD.json NEW.json PATH METHOD` 检查旧请求数据能否被新接口接受。使用 `response OLD.json NEW.json PATH METHOD STATUS` 检查新响应数据能否被旧客户端接受。后两种命令只比较指定位置的 `application/json` 载荷。
 
 退出码分别是 `0` 兼容、`1` 不兼容、`2` 无法判定或输入错误。遇到暂不支持的规则、比较超出工作量预算或反例超出输出预算，会返回带原因的 `unknown`。
@@ -60,7 +70,8 @@ moon run cmd/cli -- request examples/orders-components-old.json examples/orders-
 - **字符串、布尔值和空值**。支持普通字符串、`boolean` 和 `null`，以及通过 `enum` 或 `const` 限定这些类型的取值。
 - **可空类型**。`type` 数组支持只列 `null`，或一个非空类型和可选的 `null`。对可空标量，同级 `enum` 和 `const` 仍可排除空值。可空类型与同级 `anyOf` 或 `allOf` 组合时会返回 `unknown`。
 - **对象**。支持 `properties`、`required` 和 `additionalProperties`，包括多个必填或可选字段、嵌套对象，以及对额外属性值的约束。字段规则可以用上述类型、空 Schema 或布尔 Schema 表示。对象嵌套最多下探 64 层，存在跨字段依赖的规则会返回 `unknown`。
-- **OpenAPI 3.1**。读取 JSON 格式的文档，按路径、方法及响应状态码选定载荷。支持同文档的请求体、响应体和 Schema 组件引用。Schema 引用可出现在载荷入口、对象属性、`additionalProperties` 和受支持的 `anyOf`、`allOf` 分支中，目标须为 `#/components/schemas/<名称>`。外部引用、循环引用、带同级关键字的引用、改变引用基地址的 `$id` 和超出展开预算的引用会返回 `unknown`。
+- **数组**。支持 `minItems`、`maxItems`、`prefixItems` 和 `items`，也可在数组中使用已支持的对象或数组规则。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`prefixItems` 约束固定位置，其后的元素由 `items` 约束。`contains`、`uniqueItems` 和 `unevaluatedItems` 会返回 `unknown`。
+- **OpenAPI 3.1**。读取 JSON 格式的文档，按路径、方法及响应状态码选定载荷。支持同文档的请求体、响应体和 Schema 组件引用。Schema 引用可出现在载荷入口、对象属性、`additionalProperties`、数组元素规则和受支持的 `anyOf`、`allOf` 分支中，目标须为 `#/components/schemas/<名称>`。外部引用、循环引用、带同级关键字的引用、改变引用基地址的 `$id` 和超出展开预算的引用会返回 `unknown`。
 
 ## 验证
 
@@ -72,4 +83,20 @@ python tools/verify_example.py _build/js/debug/build/cmd/cli/cli.js
 python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 ```
 
-示例脚本用独立的 JSON Schema 2020-12 校验器穷举 100 个数量，检查修复区间后的结果，并复验嵌套字段、可空备注和组件引用三组订单反例。差分脚本使用固定种子生成规则，穷举能够区分这些规则的代表值，核对包含关系并用同一校验器复验工具返回的每个反例。
+示例脚本用独立的 JSON Schema 2020-12 校验器穷举 100 个数量，检查修复区间后的结果，并复验嵌套字段、可空备注、组件引用和批量明细的反例。差分脚本使用固定种子生成规则，穷举能够区分这些规则的代表值，核对包含关系并用同一校验器复验工具返回的每个反例。
+
+## GitHub REST API 验证
+
+使用 GitHub 发布的两份 OpenAPI 3.1 JSON 规范，比较以下 GET 操作的 `200 application/json` 响应。两份文件均固定在公开规范仓库的同一个提交。 [2022-11-28 版](https://raw.githubusercontent.com/github/rest-api-description/b92256ce46b5b43d8b43e016c9a8158167a23b0a/descriptions-next/api.github.com/api.github.com.2022-11-28.json) · [2026-03-10 版](https://raw.githubusercontent.com/github/rest-api-description/b92256ce46b5b43d8b43e016c9a8158167a23b0a/descriptions-next/api.github.com/api.github.com.2026-03-10.json)
+
+| 路径 | 判定 |
+| --- | --- |
+| `/emojis` | 兼容 |
+| `/repos/{owner}/{repo}/topics` | 兼容 |
+| `/versions` | 无法判定，Schema 使用了尚未处理的 `format` |
+
+将两份规范保存为命令中的文件，替换路径即可复跑。
+
+```sh
+moon run cmd/cli -- response github-2022-11-28.json github-2026-03-10.json '/repos/{owner}/{repo}/topics' get 200
+```

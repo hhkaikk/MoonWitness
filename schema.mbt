@@ -58,6 +58,7 @@ priv enum NonNullDomain {
   NoNonNull
   Scalar(Domain)
   Record(ObjectShape)
+  Sequence(ArrayShape)
 }
 
 ///|
@@ -73,6 +74,7 @@ let empty_value_set : CompiledSchema = {
 priv enum Witness {
   Literal(Json)
   ObjectWitness(ObjectShape, (String, Witness)?)
+  ArrayWitness(ArrayShape, Int64, (Int32, Witness)?)
 }
 
 ///|
@@ -334,6 +336,7 @@ fn compile_non_null(
     "string" => Scalar(compile_string(fields))
     "boolean" => Scalar(compile_boolean(fields))
     "object" => Record(compile_object(fields, depth, integer_work))
+    "array" => Sequence(compile_array(fields, depth, integer_work))
     _ => raise Unsupported("unsupported schema type: \{kind}")
   }
 }
@@ -385,7 +388,7 @@ fn compile_shape(
   integer_work : Ref[Int32],
 ) -> CompiledSchema raise SchemaIssue {
   if depth > 64 {
-    raise Unsupported("object schema exceeds the nesting depth limit")
+    raise Unsupported("schema exceeds the nesting depth limit")
   }
   match value {
     True => all_values
@@ -473,6 +476,7 @@ fn has_value(schema : CompiledSchema) -> Bool {
     Scalar(Strings(StringValues(strings))) => !strings.is_empty()
     Scalar(Booleans(values)) => !values.is_empty()
     Record(shape) => shape.inhabited
+    Sequence(shape) => shape.inhabited
   }
 }
 
@@ -490,6 +494,9 @@ fn non_null_example(domain : NonNullDomain) -> Witness? {
     Scalar(_) => None
     Record(shape) if shape.inhabited => Some(ObjectWitness(shape, None))
     Record(_) => None
+    Sequence(shape) if shape.inhabited =>
+      Some(ArrayWitness(shape, shape.minimum, None))
+    Sequence(_) => None
   }
 }
 
@@ -546,7 +553,7 @@ fn find_witness(
   match (source.non_null, target.non_null) {
     (NoNonNull, _) | (_, AnyNonNull) => None
     (AnyNonNull, NoNonNull) => Some(Literal(Json::boolean(false)))
-    (AnyNonNull, Record(_)) => Some(Literal(Json::string("")))
+    (AnyNonNull, Record(_) | Sequence(_)) => Some(Literal(Json::string("")))
     (AnyNonNull, Scalar(_)) => Some(Literal(Json::empty_object()))
     (Scalar(source), Scalar(target)) => {
       spend_scalar_work(work, source)
@@ -554,7 +561,27 @@ fn find_witness(
       missing_scalar(source, Some(target)).map(value => Literal(value))
     }
     (Record(source), Record(target)) => object_witness(source, target, work)
+    (Sequence(source), Sequence(target)) => array_witness(source, target, work)
     (source, _) => non_null_example(source)
+  }
+}
+
+///|
+let output_size_limit : Int32 = 65536
+
+///|
+fn witness_size_floor(witness : Witness) -> Int64 {
+  match witness {
+    Literal(String(text)) => 1L + text.length().to_int64()
+    Literal(_) => 1L
+    ObjectWitness(shape, replacement) =>
+      1L +
+      shape.required.length().to_int64() +
+      replacement.map(pair => witness_size_floor(pair.1) - 1L).unwrap_or(0L)
+    ArrayWitness(_, length, replacement) =>
+      1L +
+      length +
+      replacement.map(pair => witness_size_floor(pair.1) - 1L).unwrap_or(0L)
   }
 }
 
@@ -583,6 +610,8 @@ fn render_witness(
     Literal(value) => value
     ObjectWitness(shape, replacement) =>
       render_object(shape, replacement, budget)
+    ArrayWitness(shape, length, replacement) =>
+      render_array(shape, length, replacement, budget)
   }
 }
 
@@ -591,7 +620,7 @@ fn compare_values(source : Json, target : Json) -> Verdict raise SchemaIssue {
   let source = compile_schema(source, "source")
   let target = compile_schema(target, "target")
   match find_witness(source, target, Ref(comparison_work_limit)) {
-    Some(value) => Incompatible(render_witness(value, Ref(65536)))
+    Some(value) => Incompatible(render_witness(value, Ref(output_size_limit)))
     None => Compatible
   }
 }

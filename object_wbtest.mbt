@@ -50,7 +50,7 @@ test "demonstrates a renamed required property and disjoint root types" {
 ///|
 test "declines object assertions outside the supported fragment" {
   let with_optional =
-    #|{"type":"object","required":["quantity"],"properties":{"quantity":{"type":"integer","minimum":1,"maximum":1},"discounts":{"type":"array"}}}
+    #|{"type":"object","required":["quantity"],"properties":{"quantity":{"type":"integer","minimum":1,"maximum":1},"discounts":{"type":"array","uniqueItems":true}}}
   match compare_schemas(with_optional, with_optional) {
     Unknown(_) => ()
     _ => fail("expected unsupported object shape to remain unknown")

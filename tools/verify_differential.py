@@ -228,6 +228,64 @@ def primitive_type_scenarios():
         yield source, target, object_instances(tuple(object_values), object_values)
 
 
+def array_scenarios():
+    items = (
+        True,
+        False,
+        {"type": "boolean"},
+        {"type": "boolean", "const": True},
+        {"type": "integer", "enum": [0, 1]},
+        {"type": "integer", "const": 1},
+        {"type": "string"},
+        {"type": ["string", "null"], "enum": [None, "ready"]},
+    )
+    values = (None, False, True, 0, 1, "ready", "other")
+    # Every item's typed set is represented above. Length 4 is beyond all
+    # generated bounds and prefixes, so larger lengths introduce no new rule.
+    instances = (
+        None,
+        *(list(row) for length in range(5) for row in product(values, repeat=length)),
+    )
+
+    def make_array(random):
+        schema = {"type": ["array", "null"] if random.random() < 0.2 else "array"}
+        if random.random() < 0.7:
+            schema["items"] = random.choice(items)
+        if random.random() < 0.6:
+            schema["prefixItems"] = random.choices(items, k=random.randint(1, 2))
+        if random.random() < 0.6:
+            schema["minItems"] = random.randrange(4)
+        if random.random() < 0.6:
+            schema["maxItems"] = random.randrange(4)
+        return schema
+
+    random = Random(3735)
+    for index in range(72):
+        source = make_array(random)
+        target = make_array(random)
+        if index % 3 == 0:
+            target = {**source, "items": random.choice(items)}
+        elif index % 3 == 1:
+            target = {**source, "maxItems": random.randrange(4)}
+        yield source, target, instances
+
+    source = {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 2,
+        "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "items": {"type": "integer", "enum": [1, 2]},
+        },
+    }
+    target = deepcopy(source)
+    target["items"]["items"] = {"type": "integer", "const": 1}
+    inner = ([1], [2], [1, 1], [1, 2], [2, 1], [2, 2])
+    yield source, target, (list(row) for size in (1, 2) for row in product(inner, repeat=size))
+
+
 def check_case(entry, paths, source_schema, target_schema, instances):
     source, target = map(Draft202012Validator, (source_schema, target_schema))
     Draft202012Validator.check_schema(source_schema)
@@ -268,6 +326,7 @@ def main():
         ((source, target, scalar_and_single_field_instances(source)) for source, target in scenarios()),
         multi_field_scenarios(),
         primitive_type_scenarios(),
+        array_scenarios(),
     )
     with tempfile.TemporaryDirectory() as directory:
         paths = tuple(Path(directory) / name for name in ("source.json", "target.json"))

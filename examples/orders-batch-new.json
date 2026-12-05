@@ -1,0 +1,42 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Example Orders API", "version": "1.1.0"},
+  "paths": {
+    "/orders": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["lines"],
+                "properties": {
+                  "lines": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {"$ref": "#/components/schemas/LineItem"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {"201": {"description": "Order created"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "LineItem": {
+        "type": "object",
+        "required": ["sku", "quantity"],
+        "properties": {
+          "sku": {"type": "string", "const": "A17"},
+          "quantity": {"type": "integer", "const": 1}
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

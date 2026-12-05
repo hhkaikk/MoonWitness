@@ -1,5 +1,7 @@
 """Compare MoonWitness with exhaustively evaluated Draft 2020-12 examples."""
 
+from copy import deepcopy
+from itertools import chain, product
 import json
 from pathlib import Path
 from random import Random
@@ -13,6 +15,7 @@ from jsonschema import Draft202012Validator
 BOUND = 6
 LIMIT = 2**53 - 1
 STRINGS = ("", "ready", "pending", "cancelled", "待处理", 'contains"quote')
+OBJECT_VALUES = (None, 0, 1, 2, "ready", "pending")
 
 
 def integer_rules(random, depth=2):
@@ -89,15 +92,14 @@ def scenarios():
         yield string_schema(random), integer_schema(random)
 
 
-def representatives(source):
+def scalar_and_single_field_instances(source):
     # Generated integer predicates are constant outside this finite window.
     # The extra endpoints cover the two explicit precision-boundary cases.
     numbers = [*range(-BOUND - 1, BOUND + 2), -LIMIT - 1, -LIMIT, LIMIT, LIMIT + 1]
     if source["type"] != "object":
         return [*numbers, *STRINGS]
 
-    # The supported object fragment depends on one required property and
-    # whether any other property exists.
+    # The cases in scenarios() only need one required value and an extra key.
     field = source["required"][0]
     return [
         payload
@@ -106,15 +108,85 @@ def representatives(source):
     ]
 
 
-def check_case(entry, paths, source_schema, target_schema):
+def object_instances(fields, options):
+    absent = object()
+    for selected in product(*((absent, *options[field]) for field in fields)):
+        yield {
+            field: value
+            for field, value in zip(fields, selected, strict=True)
+            if value is not absent
+        }
+
+
+def small_object(random, names):
+    rules = (
+        True,
+        False,
+        {"type": "integer", "const": 0},
+        {"type": "integer", "enum": [1, 2]},
+        {"type": "string", "const": "ready"},
+        {"type": "string", "enum": ["ready", "pending"]},
+    )
+    return {
+        "type": "object",
+        "properties": {
+            name: random.choice(rules)
+            for name in random.sample(names, random.randrange(len(names) + 1))
+        },
+        "required": [name for name in names if random.random() < 0.35],
+        "additionalProperties": random.choice(rules),
+    }
+
+
+def multi_field_scenarios():
+    # The only typed values that can pass these rules are listed above. Null
+    # stands for everything outside the typed sets. "unrelated" represents
+    # every name that neither schema mentions.
+    random = Random(1029)
+    keys = ("sku", "quantity", "status")
+    fields = (*keys, "unrelated")
+    flat_options = dict.fromkeys(fields, OBJECT_VALUES)
+    for index in range(96):
+        source = small_object(random, keys)
+        if index % 2 == 0:
+            target = small_object(random, keys)
+        else:
+            target = deepcopy(source)
+            field = random.choice(keys)
+            if field in target["required"]:
+                target["required"].remove(field)
+            else:
+                target["required"].append(field)
+        yield source, target, object_instances(fields, flat_options)
+
+    nested_keys = ("method", "zone")
+    nested_fields = (*nested_keys, "unrelated")
+    nested_options = dict.fromkeys(nested_fields, OBJECT_VALUES)
+    shipping_values = tuple(object_instances(nested_fields, nested_options))
+    for index in range(24):
+        source_shipping = small_object(random, nested_keys)
+        target_shipping = small_object(random, nested_keys) if index % 3 else source_shipping
+        source = {
+            "type": "object",
+            "properties": {"orderId": {"type": "integer", "const": 1}, "shipping": source_shipping},
+            "required": ["orderId"],
+            "additionalProperties": False,
+        }
+        target = deepcopy(source)
+        target["properties"]["shipping"] = target_shipping
+        if index % 4 == 0:
+            target["required"].append("shipping")
+        yield source, target, chain(
+            ({"orderId": 1},),
+            ({"orderId": 1, "shipping": value} for value in shipping_values),
+        )
+
+
+def check_case(entry, paths, source_schema, target_schema, instances):
     source, target = map(Draft202012Validator, (source_schema, target_schema))
     Draft202012Validator.check_schema(source_schema)
     Draft202012Validator.check_schema(target_schema)
-    expected = [
-        value
-        for value in representatives(source_schema)
-        if source.is_valid(value) and not target.is_valid(value)
-    ]
+    expected = any(source.is_valid(value) and not target.is_valid(value) for value in instances)
     for path, schema in zip(paths, (source_schema, target_schema), strict=True):
         path.write_text(json.dumps(schema), encoding="utf-8")
     result = subprocess.run(
@@ -146,11 +218,15 @@ def main():
         raise SystemExit(f"Build the MoonWitness JavaScript CLI first: {entry}")
 
     counts = {"compatible": 0, "incompatible": 0}
+    cases = chain(
+        ((source, target, scalar_and_single_field_instances(source)) for source, target in scenarios()),
+        multi_field_scenarios(),
+    )
     with tempfile.TemporaryDirectory() as directory:
         paths = tuple(Path(directory) / name for name in ("source.json", "target.json"))
-        for index, (source, target) in enumerate(scenarios(), start=1):
+        for index, (source, target, instances) in enumerate(cases, start=1):
             try:
-                counts[check_case(entry, paths, source, target)] += 1
+                counts[check_case(entry, paths, source, target, instances)] += 1
             except (AssertionError, KeyError) as error:
                 raise AssertionError(f"Case {index}: {source!r} -> {target!r}") from error
     assert all(counts.values()), counts

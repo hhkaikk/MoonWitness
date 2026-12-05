@@ -32,6 +32,24 @@ def check_request(entry, source, target, expected_exit):
     return json.loads(result.stdout)
 
 
+def check_shipping_example(entry):
+    old_path = ROOT / "examples" / "orders-shipping-old.json"
+    new_path = ROOT / "examples" / "orders-shipping-new.json"
+    validators = []
+    for path in (old_path, new_path):
+        schema = order_schema(json.loads(path.read_text(encoding="utf-8")))
+        Draft202012Validator.check_schema(schema)
+        validators.append(Draft202012Validator(schema))
+    old, new = validators
+
+    result = check_request(entry, old_path, new_path, 1)
+    expected = {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}}
+    assert result == {"status": "incompatible", "witness": expected}, result
+    assert old.is_valid(result["witness"])
+    assert not new.is_valid(result["witness"])
+    assert check_request(entry, new_path, old_path, 0) == {"status": "compatible"}
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python tools/verify_example.py PATH_TO_CLI")
@@ -94,7 +112,8 @@ def main():
             assert result.returncode == 2, (result.returncode, result.stdout, result.stderr)
             assert json.loads(result.stdout)["status"] == "unknown", result.stdout
 
-    print("Verified the witness, all 100 quantities, the repair, and malformed input handling.")
+    check_shipping_example(entry)
+    print("Verified both request witnesses, all 100 quantities, the repair, and malformed input handling.")
 
 
 if __name__ == "__main__":

@@ -29,14 +29,6 @@ fn parse_document(text : String, label : String) -> Json raise SchemaIssue {
 }
 
 ///|
-fn schema_fields(value : Json) -> Map[String, Json] raise SchemaIssue {
-  match value {
-    Object(fields) => fields
-    _ => raise Unsupported("expected a schema object")
-  }
-}
-
-///|
 fn check_annotation(key : String, value : Json) -> Unit raise SchemaIssue {
   match (key, value) {
     ("title" | "description" | "$comment", String(_)) => ()
@@ -54,10 +46,11 @@ priv struct IntegerConstraints {
 }
 
 ///|
-priv struct CompiledSchema {
-  field : String?
-  domain : Domain
-  allow_extra : Bool
+priv enum CompiledSchema {
+  AnyValue
+  NoValue
+  Scalar(Domain)
+  Record(ObjectShape)
 }
 
 ///|
@@ -218,23 +211,43 @@ fn compile_scalar(fields : Map[String, Json]) -> Domain raise SchemaIssue {
 }
 
 ///|
+fn compile_shape(
+  value : Json,
+  depth : Int32,
+) -> CompiledSchema raise SchemaIssue {
+  if depth > 64 {
+    raise Unsupported("object schema exceeds the nesting depth limit")
+  }
+  match value {
+    True => AnyValue
+    False => NoValue
+    Object(fields) =>
+      match fields.get("type") {
+        Some(String("object")) => Record(compile_object(fields, depth))
+        Some(_) => Scalar(compile_scalar(fields))
+        None => {
+          for key, value in fields {
+            check_annotation(key, value)
+          }
+          AnyValue
+        }
+      }
+    _ => raise Unsupported("expected a schema object or boolean")
+  }
+}
+
+///|
 fn compile_schema(
   value : Json,
   label : String,
 ) -> CompiledSchema raise SchemaIssue {
-  try {
-    let fields = schema_fields(value)
-    match fields.get("type") {
-      Some(String("object")) => compile_object(fields)
-      _ => { field: None, domain: compile_scalar(fields), allow_extra: false, }
-    }
-  } catch {
+  compile_shape(value, 0) catch {
     Unsupported(reason) => raise Unsupported("\{label}: \{reason}")
   }
 }
 
 ///|
-fn missing_value(source : Domain, target : Domain?) -> Json? {
+fn missing_scalar(source : Domain, target : Domain?) -> Json? {
   match source {
     Integers(source) => {
       let target = match target {
@@ -263,27 +276,25 @@ fn missing_value(source : Domain, target : Domain?) -> Json? {
 }
 
 ///|
+fn find_witness(source : CompiledSchema, target : CompiledSchema) -> Json? {
+  match (source, target) {
+    (NoValue, _) | (_, AnyValue) => None
+    // Every other supported domain rejects null.
+    (AnyValue, _) => Some(Json::null())
+    (Scalar(source), Scalar(target)) => missing_scalar(source, Some(target))
+    (Scalar(source), _) => missing_scalar(source, None)
+    (Record(source), Record(target)) => object_witness(source, target)
+    (Record(source), _) => object_example(source).map(Json::object)
+  }
+}
+
+///|
 fn compare_values(source : Json, target : Json) -> Verdict raise SchemaIssue {
   let source = compile_schema(source, "source")
   let target = compile_schema(target, "target")
-  // A scalar or an object with just the source field fails a different shape.
-  let target_domain = if source.field == target.field {
-    Some(target.domain)
-  } else {
-    None
-  }
-  match missing_value(source.domain, target_domain) {
-    Some(value) => Incompatible(wrap_witness(value, source.field))
-    None =>
-      if source.allow_extra && !target.allow_extra {
-        match missing_value(source.domain, None) {
-          Some(value) =>
-            Incompatible(wrap_witness(value, source.field, add_extra=true))
-          None => Compatible
-        }
-      } else {
-        Compatible
-      }
+  match find_witness(source, target) {
+    Some(value) => Incompatible(value)
+    None => Compatible
   }
 }
 

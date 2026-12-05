@@ -54,3 +54,28 @@ fn first_uncovered(
   }
   None
 }
+
+///|
+fn intersect_intervals(
+  left : Array[Interval],
+  right : Array[Interval],
+) -> Array[Interval] {
+  let left = normalize_intervals(left)
+  let right = normalize_intervals(right)
+  let mut i = 0
+  let mut j = 0
+  let result = []
+  while i < left.length() && j < right.length() {
+    let lower = left[i].lower.max(right[j].lower)
+    let upper = left[i].upper.min(right[j].upper)
+    if lower <= upper {
+      result.push({ lower, upper, })
+    }
+    if left[i].upper <= right[j].upper {
+      i += 1
+    } else {
+      j += 1
+    }
+  }
+  result
+}

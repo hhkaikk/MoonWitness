@@ -1,12 +1,4 @@
 ///|
-fn enum_members(value : Json) -> Array[Json] raise SchemaIssue {
-  match value {
-    Array(items) if !items.is_empty() => items
-    _ => raise Unsupported("enum requires a nonempty array")
-  }
-}
-
-///|
 fn compile_string(fields : Map[String, Json]) -> Domain raise SchemaIssue {
   let mut values = None
   let mut constant = None

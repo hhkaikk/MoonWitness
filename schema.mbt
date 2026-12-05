@@ -47,9 +47,10 @@ fn check_annotation(key : String, value : Json) -> Unit raise SchemaIssue {
 }
 
 ///|
-priv struct Bounds {
+priv struct IntegerConstraints {
   lower : Int64?
   upper : Int64?
+  values : Array[Interval]?
 }
 
 ///|
@@ -81,12 +82,40 @@ fn integer_literal(value : Json, keyword : String) -> Int64 raise SchemaIssue {
 }
 
 ///|
+fn enum_members(value : Json) -> Array[Json] raise SchemaIssue {
+  match value {
+    Array(items) if !items.is_empty() => items
+    _ => raise Unsupported("enum requires a nonempty array")
+  }
+}
+
+///|
+fn restrict_integer_values(
+  inherited : Array[Interval]?,
+  items : Array[Json],
+  keyword : String,
+) -> Array[Interval] raise SchemaIssue {
+  let singletons = []
+  for item in items {
+    if item is Number(_, repr=_) {
+      let value = integer_literal(item, keyword)
+      singletons.push({ lower: value, upper: value, })
+    }
+  }
+  match inherited {
+    Some(values) => intersect_intervals(values, singletons)
+    None => singletons
+  }
+}
+
+///|
 fn compile_integer(
   fields : Map[String, Json],
-  inherited : Bounds,
+  inherited : IntegerConstraints,
 ) -> Array[Interval] raise SchemaIssue {
   let mut lower = inherited.lower
   let mut upper = inherited.upper
+  let mut values = inherited.values
   let mut branches = None
   for key, value in fields {
     match key {
@@ -102,6 +131,9 @@ fn compile_integer(
         let value = integer_literal(value, key)
         upper = Some(value.min(upper.unwrap_or(value)))
       }
+      "enum" =>
+        values = Some(restrict_integer_values(values, enum_members(value), key))
+      "const" => values = Some(restrict_integer_values(values, [value], key))
       "anyOf" =>
         match value {
           Array(items) if !items.is_empty() => branches = Some(items)
@@ -114,13 +146,22 @@ fn compile_integer(
     Some(items) => {
       let intervals = []
       for item in items {
-        let child = compile_integer(schema_fields(item), { lower, upper, })
+        let child = compile_integer(schema_fields(item), {
+          lower,
+          upper,
+          values,
+        })
         for interval in child {
           intervals.push(interval)
         }
       }
       intervals
     }
+    None if values is Some(members) =>
+      members.filter(interval => {
+        let point = interval.lower
+        lower.unwrap_or(point) <= point && point <= upper.unwrap_or(point)
+      })
     None =>
       match (lower, upper) {
         (Some(lower), Some(upper)) =>
@@ -138,7 +179,9 @@ fn compile_integer(
 fn compile_scalar(fields : Map[String, Json]) -> Domain raise SchemaIssue {
   match fields.get("type") {
     Some(String("integer")) =>
-      Integers(compile_integer(fields, { lower: None, upper: None, }))
+      Integers(
+        compile_integer(fields, { lower: None, upper: None, values: None, }),
+      )
     Some(String("string")) => compile_string(fields)
     _ => raise Unsupported("expected explicit type integer or string")
   }

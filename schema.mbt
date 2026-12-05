@@ -53,6 +53,13 @@ priv struct Bounds {
 }
 
 ///|
+priv struct CompiledSchema {
+  field : String?
+  intervals : Array[Interval]
+  allow_extra : Bool
+}
+
+///|
 fn integer_literal(value : Json, keyword : String) -> Int64 raise SchemaIssue {
   let raw = match value {
     Number(_, repr=Some(raw)) => raw
@@ -125,12 +132,20 @@ fn compile_integer(
 fn compile_schema(
   value : Json,
   label : String,
-) -> Array[Interval] raise SchemaIssue {
-  let fields = schema_fields(value)
-  if fields.get("type") != Some(Json::string("integer")) {
-    raise Unsupported("\{label}: expected an explicit type integer")
-  }
-  compile_integer(fields, { lower: None, upper: None, }) catch {
+) -> CompiledSchema raise SchemaIssue {
+  try {
+    let fields = schema_fields(value)
+    match fields.get("type") {
+      Some(String("integer")) =>
+        {
+          field: None,
+          intervals: compile_integer(fields, { lower: None, upper: None, }),
+          allow_extra: false,
+        }
+      Some(String("object")) => compile_object(fields)
+      _ => raise Unsupported("expected explicit type integer or object")
+    }
+  } catch {
     Unsupported(reason) => raise Unsupported("\{label}: \{reason}")
   }
 }
@@ -139,9 +154,24 @@ fn compile_schema(
 fn compare_values(source : Json, target : Json) -> Verdict raise SchemaIssue {
   let source = compile_schema(source, "source")
   let target = compile_schema(target, "target")
-  match first_uncovered(source, target) {
-    Some(witness) => Incompatible(Json::number(witness.to_double()))
-    None => Compatible
+  // A number or an object with just the source field fails a different shape.
+  let target_intervals = if source.field == target.field {
+    target.intervals
+  } else {
+    []
+  }
+  match first_uncovered(source.intervals, target_intervals) {
+    Some(value) => Incompatible(wrap_witness(value, source.field))
+    None =>
+      if source.allow_extra && !target.allow_extra {
+        match first_uncovered(source.intervals, []) {
+          Some(value) =>
+            Incompatible(wrap_witness(value, source.field, add_extra=true))
+          None => Compatible
+        }
+      } else {
+        Compatible
+      }
   }
 }
 

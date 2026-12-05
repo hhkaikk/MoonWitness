@@ -43,6 +43,7 @@ priv struct IntegerConstraints {
   lower : Int64?
   upper : Int64?
   values : Array[Interval]?
+  work : Ref[Int32]
 }
 
 ///|
@@ -144,15 +145,44 @@ fn literal_candidates(
 }
 
 ///|
-fn integer_intervals(constraints : IntegerConstraints) -> Array[Interval] {
+let integer_work_limit : Int32 = 131072
+
+///|
+fn spend_integer_work(
+  work : Ref[Int32],
+  units : Int32,
+) -> Unit raise SchemaIssue {
+  if units > work.val {
+    raise Unsupported("integer solver work limit exceeded")
+  }
+  work.val -= units
+}
+
+///|
+fn intersect_integer_intervals(
+  left : Array[Interval],
+  right : Array[Interval],
+  work : Ref[Int32],
+) -> Array[Interval] raise SchemaIssue {
+  spend_integer_work(work, left.length())
+  spend_integer_work(work, right.length())
+  intersect_intervals(left, right)
+}
+
+///|
+fn integer_intervals(
+  constraints : IntegerConstraints,
+) -> Array[Interval] raise SchemaIssue {
   // Supported assertions treat each outer tail uniformly.
   let lower = constraints.lower.unwrap_or(-integer_literal_limit - 1L)
   let upper = constraints.upper.unwrap_or(integer_literal_limit + 1L)
   match constraints.values {
-    Some(members) =>
+    Some(members) => {
+      spend_integer_work(constraints.work, members.length())
       members.filter(interval => {
         lower <= interval.lower && interval.upper <= upper
       })
+    }
     None if lower <= upper => [{ lower, upper, }]
     None => []
   }
@@ -164,6 +194,7 @@ fn compile_integer_branch(
   constraints : IntegerConstraints,
   depth : Int32,
 ) -> Array[Interval] raise SchemaIssue {
+  spend_integer_work(constraints.work, 1)
   match value {
     False => []
     True => integer_intervals(constraints)
@@ -183,7 +214,9 @@ fn restrict_integer_values(
   inherited : Array[Interval]?,
   items : Array[Json],
   keyword : String,
+  work : Ref[Int32],
 ) -> Array[Interval] raise SchemaIssue {
+  spend_integer_work(work, items.length())
   let singletons = []
   for item in items {
     if item is Number(_, repr=_) {
@@ -192,7 +225,7 @@ fn restrict_integer_values(
     }
   }
   match inherited {
-    Some(values) => intersect_intervals(values, singletons)
+    Some(values) => intersect_integer_intervals(values, singletons, work)
     None => singletons
   }
 }
@@ -209,6 +242,7 @@ fn compile_integer(
   let mut lower = inherited.lower
   let mut upper = inherited.upper
   let mut values = inherited.values
+  let work = inherited.work
   let mut branches = None
   let mut conjuncts = []
   for key, value in fields {
@@ -226,20 +260,23 @@ fn compile_integer(
       }
       "enum" =>
         values = Some(
-          restrict_integer_values(values, nonempty_array(value, key), key),
+          restrict_integer_values(values, nonempty_array(value, key), key, work),
         )
-      "const" => values = Some(restrict_integer_values(values, [value], key))
+      "const" =>
+        values = Some(restrict_integer_values(values, [value], key, work))
       "anyOf" => branches = Some(nonempty_array(value, key))
       "allOf" => conjuncts = nonempty_array(value, key)
       _ => check_annotation(key, value)
     }
   }
-  let constraints = { lower, upper, values, }
+  let constraints = { lower, upper, values, work, }
   let mut result = match branches {
     Some(items) => {
       let intervals = []
       for item in items {
-        for interval in compile_integer_branch(item, constraints, depth + 1) {
+        let branch = compile_integer_branch(item, constraints, depth + 1)
+        spend_integer_work(work, branch.length())
+        for interval in branch {
           intervals.push(interval)
         }
       }
@@ -248,9 +285,10 @@ fn compile_integer(
     None => integer_intervals(constraints)
   }
   for item in conjuncts {
-    result = intersect_intervals(
+    result = intersect_integer_intervals(
       result,
       compile_integer_branch(item, constraints, depth + 1),
+      work,
     )
   }
   result
@@ -280,6 +318,7 @@ fn compile_non_null(
   kind : String,
   fields : Map[String, Json],
   depth : Int32,
+  integer_work : Ref[Int32],
 ) -> NonNullDomain raise SchemaIssue {
   match kind {
     "integer" =>
@@ -287,14 +326,14 @@ fn compile_non_null(
         Integers(
           compile_integer(
             fields,
-            { lower: None, upper: None, values: None, },
+            { lower: None, upper: None, values: None, work: integer_work, },
             0,
           ),
         ),
       )
     "string" => Scalar(compile_string(fields))
     "boolean" => Scalar(compile_boolean(fields))
-    "object" => Record(compile_object(fields, depth))
+    "object" => Record(compile_object(fields, depth, integer_work))
     _ => raise Unsupported("unsupported schema type: \{kind}")
   }
 }
@@ -304,6 +343,7 @@ fn compile_type_array(
   kinds : Array[Json],
   fields : Map[String, Json],
   depth : Int32,
+  integer_work : Ref[Int32],
 ) -> CompiledSchema raise SchemaIssue {
   if kinds.is_empty() {
     raise Unsupported("type must contain at least one type name")
@@ -321,7 +361,7 @@ fn compile_type_array(
     }
   }
   let non_null = match non_null_type {
-    Some(name) => compile_non_null(name, fields, depth)
+    Some(name) => compile_non_null(name, fields, depth, integer_work)
     None => {
       check_literal_keywords(fields)
       NoNonNull
@@ -342,6 +382,7 @@ fn compile_type_array(
 fn compile_shape(
   value : Json,
   depth : Int32,
+  integer_work : Ref[Int32],
 ) -> CompiledSchema raise SchemaIssue {
   if depth > 64 {
     raise Unsupported("object schema exceeds the nesting depth limit")
@@ -357,10 +398,11 @@ fn compile_shape(
         }
         Some(String(kind)) =>
           {
-            non_null: compile_non_null(kind, fields, depth),
+            non_null: compile_non_null(kind, fields, depth, integer_work),
             accepts_null: false,
           }
-        Some(Array(kinds)) => compile_type_array(kinds, fields, depth)
+        Some(Array(kinds)) =>
+          compile_type_array(kinds, fields, depth, integer_work)
         Some(_) =>
           raise Unsupported("type must be a string or array of type names")
         None => {
@@ -379,7 +421,7 @@ fn compile_schema(
   value : Json,
   label : String,
 ) -> CompiledSchema raise SchemaIssue {
-  compile_shape(value, 0) catch {
+  compile_shape(value, 0, Ref(integer_work_limit)) catch {
     Unsupported(reason) => raise Unsupported("\{label}: \{reason}")
   }
 }
@@ -435,7 +477,69 @@ fn has_value(schema : CompiledSchema) -> Bool {
 }
 
 ///|
-fn find_witness(source : CompiledSchema, target : CompiledSchema) -> Witness? {
+fn non_null_example(domain : NonNullDomain) -> Witness? {
+  match domain {
+    AnyNonNull => Some(Literal(Json::boolean(false)))
+    NoNonNull => None
+    Scalar(Integers([first, ..])) =>
+      Some(Literal(Json::number(first.lower.to_double())))
+    Scalar(Strings(StringValues([first, ..]))) =>
+      Some(Literal(Json::string(first)))
+    Scalar(Strings(AnyString)) => Some(Literal(Json::string("")))
+    Scalar(Booleans([first, ..])) => Some(Literal(Json::boolean(first)))
+    Scalar(_) => None
+    Record(shape) if shape.inhabited => Some(ObjectWitness(shape, None))
+    Record(_) => None
+  }
+}
+
+///|
+fn example_witness(schema : CompiledSchema) -> Witness? {
+  if schema.accepts_null {
+    Some(Literal(Json::null()))
+  } else {
+    non_null_example(schema.non_null)
+  }
+}
+
+///|
+let comparison_work_limit : Int32 = 262144
+
+///|
+fn spend_comparison_work(
+  work : Ref[Int32],
+  units : Int32,
+) -> Unit raise SchemaIssue {
+  if units > work.val {
+    raise Unsupported("solver comparison work limit exceeded")
+  }
+  work.val -= units
+}
+
+///|
+fn spend_scalar_work(
+  work : Ref[Int32],
+  domain : Domain,
+) -> Unit raise SchemaIssue {
+  match domain {
+    Integers(intervals) => spend_comparison_work(work, intervals.length())
+    Booleans(values) => spend_comparison_work(work, values.length())
+    Strings(AnyString) => spend_comparison_work(work, 1)
+    Strings(StringValues(values)) => {
+      spend_comparison_work(work, values.length())
+      for value in values {
+        spend_comparison_work(work, value.length() / 16)
+      }
+    }
+  }
+}
+
+///|
+fn find_witness(
+  source : CompiledSchema,
+  target : CompiledSchema,
+  work : Ref[Int32],
+) -> Witness? raise SchemaIssue {
   if source.accepts_null && !target.accepts_null {
     return Some(Literal(Json::null()))
   }
@@ -444,13 +548,13 @@ fn find_witness(source : CompiledSchema, target : CompiledSchema) -> Witness? {
     (AnyNonNull, NoNonNull) => Some(Literal(Json::boolean(false)))
     (AnyNonNull, Record(_)) => Some(Literal(Json::string("")))
     (AnyNonNull, Scalar(_)) => Some(Literal(Json::empty_object()))
-    (Scalar(source), Scalar(target)) =>
+    (Scalar(source), Scalar(target)) => {
+      spend_scalar_work(work, source)
+      spend_scalar_work(work, target)
       missing_scalar(source, Some(target)).map(value => Literal(value))
-    (Scalar(source), _) =>
-      missing_scalar(source, None).map(value => Literal(value))
-    (Record(source), Record(target)) => object_witness(source, target)
-    (Record(source), _) if source.inhabited => Some(ObjectWitness(source, None))
-    (Record(_), _) => None
+    }
+    (Record(source), Record(target)) => object_witness(source, target, work)
+    (source, _) => non_null_example(source)
   }
 }
 
@@ -486,7 +590,7 @@ fn render_witness(
 fn compare_values(source : Json, target : Json) -> Verdict raise SchemaIssue {
   let source = compile_schema(source, "source")
   let target = compile_schema(target, "target")
-  match find_witness(source, target) {
+  match find_witness(source, target, Ref(comparison_work_limit)) {
     Some(value) => Incompatible(render_witness(value, Ref(65536)))
     None => Compatible
   }

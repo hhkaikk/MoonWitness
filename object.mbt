@@ -10,6 +10,7 @@ priv struct ObjectShape {
 fn compile_object(
   fields : Map[String, Json],
   depth : Int32,
+  integer_work : Ref[Int32],
 ) -> ObjectShape raise SchemaIssue {
   let required : Map[String, Unit] = Map([])
   let properties : Map[String, CompiledSchema] = Map([])
@@ -28,14 +29,14 @@ fn compile_object(
       ("required", _) => raise Unsupported("required must be an array")
       ("properties", Object(items)) =>
         for name, schema in items {
-          properties[name] = compile_shape(schema, depth + 1) catch {
+          properties[name] = compile_shape(schema, depth + 1, integer_work) catch {
             Unsupported(reason) =>
               raise Unsupported("property \{name}: \{reason}")
           }
         }
       ("properties", _) => raise Unsupported("properties must be an object")
       ("additionalProperties", schema) =>
-        additional = compile_shape(schema, depth + 1) catch {
+        additional = compile_shape(schema, depth + 1, integer_work) catch {
           Unsupported(reason) =>
             raise Unsupported("additionalProperties: \{reason}")
         }
@@ -70,7 +71,7 @@ fn render_object(
       continue
     }
     spend_output_budget(budget, name.length())
-    match find_witness(shape.property(name), empty_value_set) {
+    match example_witness(shape.property(name)) {
       Some(value) => payload[name] = render_witness(value, budget)
       None =>
         raise Unsupported("cannot render a witness for an empty object schema")
@@ -84,7 +85,11 @@ fn render_object(
 }
 
 ///|
-fn object_witness(source : ObjectShape, target : ObjectShape) -> Witness? {
+fn object_witness(
+  source : ObjectShape,
+  target : ObjectShape,
+  work : Ref[Int32],
+) -> Witness? raise SchemaIssue {
   if !source.inhabited {
     return None
   }
@@ -94,28 +99,38 @@ fn object_witness(source : ObjectShape, target : ObjectShape) -> Witness? {
 
   // A source object containing only its required names already misses this
   // target requirement. Further checks compare independent property rules.
+  spend_comparison_work(work, 1)
+  spend_comparison_work(work, target.required.length())
   for name, _ in target.required {
+    spend_comparison_work(work, name.length() / 16)
     if !source.required.contains(name) {
       return Some(ObjectWitness(source, None))
     }
   }
 
+  spend_comparison_work(work, source.properties.length())
+  spend_comparison_work(work, target.properties.length())
   let names : Map[String, Unit] = Map([])
   for name, _ in source.properties {
+    spend_comparison_work(work, name.length() / 16)
     names[name] = ()
   }
   for name, _ in target.properties {
+    spend_comparison_work(work, name.length() / 16)
     names[name] = ()
   }
   for name, _ in names {
-    if find_witness(source.property(name), target.property(name)) is Some(value) {
+    if find_witness(source.property(name), target.property(name), work)
+      is Some(value) {
       return Some(ObjectWitness(source, Some((name, value))))
     }
   }
 
-  if find_witness(source.additional, target.additional) is Some(value) {
+  if find_witness(source.additional, target.additional, work) is Some(value) {
+    spend_comparison_work(work, source.required.length())
     // Outside the declared names there is just one pair of rules to compare.
     for name, _ in source.required {
+      spend_comparison_work(work, name.length() / 16)
       if !names.contains(name) {
         return Some(ObjectWitness(source, Some((name, value))))
       }

@@ -7,6 +7,8 @@ import sys
 import tempfile
 
 from jsonschema import Draft202012Validator
+from referencing import Registry
+from referencing.jsonschema import DRAFT202012
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,9 +39,12 @@ def check_order_witness(entry, case, expected):
     new_path = ROOT / "examples" / f"orders-{case}-new.json"
     validators = []
     for path in (old_path, new_path):
-        schema = order_schema(json.loads(path.read_text(encoding="utf-8")))
-        Draft202012Validator.check_schema(schema)
-        validators.append(Draft202012Validator(schema))
+        document = json.loads(path.read_text(encoding="utf-8"))
+        Draft202012Validator.check_schema(order_schema(document))
+        uri = "urn:moonwitness:test:orders"
+        registry = Registry().with_resource(uri, DRAFT202012.create_resource(document))
+        request_pointer = "#/paths/~1orders/post/requestBody/content/application~1json/schema"
+        validators.append(Draft202012Validator({"$ref": uri + request_pointer}, registry=registry))
     old, new = validators
 
     result = check_request(entry, old_path, new_path, 1)
@@ -113,7 +118,12 @@ def main():
 
     check_order_witness(entry, "shipping", {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}})
     check_order_witness(entry, "note", {"notify": False, "note": None})
-    print("Verified three request witnesses, all 100 quantities, the repair, and malformed input handling.")
+    check_order_witness(
+        entry,
+        "components",
+        {"shipping": {"method": "pickup"}, "backupShipping": {"method": "courier"}},
+    )
+    print("Verified four request witnesses, all 100 quantities, the repair, and malformed input handling.")
 
 
 if __name__ == "__main__":

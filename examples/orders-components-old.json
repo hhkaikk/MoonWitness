@@ -1,0 +1,41 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Example Orders API", "version": "1.0.0"},
+  "paths": {
+    "/orders": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/OrderRequest"}
+            }
+          }
+        },
+        "responses": {"201": {"description": "Order created"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OrderRequest": {
+        "type": "object",
+        "required": ["shipping", "backupShipping"],
+        "properties": {
+          "shipping": {"$ref": "#/components/schemas/Shipping"},
+          "backupShipping": {"$ref": "#/components/schemas/Shipping"}
+        },
+        "additionalProperties": false
+      },
+      "Shipping": {
+        "type": "object",
+        "required": ["method"],
+        "properties": {
+          "method": {"$ref": "#/components/schemas/DeliveryMethod"}
+        },
+        "additionalProperties": false
+      },
+      "DeliveryMethod": {"type": "string", "enum": ["courier", "pickup"]}
+    }
+  }
+}

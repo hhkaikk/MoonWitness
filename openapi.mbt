@@ -88,6 +88,33 @@ fn component_name(
 }
 
 ///|
+fn reference_name(
+  fields : Map[String, Json],
+  reference : Json,
+  group : String,
+) -> String raise SchemaIssue {
+  if fields.length() != 1 {
+    raise Unsupported(
+      "OpenAPI references with sibling keywords are unsupported",
+    )
+  }
+  match reference {
+    String(reference) => component_name(reference, group)
+    _ => raise Unsupported("OpenAPI $ref must be a string")
+  }
+}
+
+///|
+fn component_value(
+  root : Json,
+  group : String,
+  name : String,
+) -> Json raise SchemaIssue {
+  let components = openapi_member(root, "components")
+  openapi_member(openapi_member(components, group), name)
+}
+
+///|
 fn resolve_component(
   root : Json,
   value : Json,
@@ -96,21 +123,12 @@ fn resolve_component(
   let mut current = value
   let seen : Map[String, Unit] = Map([])
   while current is Object(fields) && fields.get("$ref") is Some(reference) {
-    if fields.length() != 1 {
-      raise Unsupported(
-        "OpenAPI references with sibling keywords are unsupported",
-      )
-    }
-    let name = match reference {
-      String(reference) => component_name(reference, group)
-      _ => raise Unsupported("OpenAPI $ref must be a string")
-    }
+    let name = reference_name(fields, reference, group)
     if seen.contains(name) {
       raise Unsupported("cyclic OpenAPI reference: \{group}/\{name}")
     }
     seen[name] = ()
-    let components = openapi_member(root, "components")
-    current = openapi_member(openapi_member(components, group), name)
+    current = component_value(root, group, name)
   }
   current
 }
@@ -167,7 +185,7 @@ fn extract_payload(
       openapi_member(content, "application/json"),
       "schema",
     )
-    resolve_component(root, schema, "schemas")
+    resolve_payload_schema(root, schema)
   } catch {
     Unsupported(reason) => raise Unsupported("\{label}: \{reason}")
   }

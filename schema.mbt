@@ -67,6 +67,9 @@ priv enum Domain {
 }
 
 ///|
+let integer_literal_limit : Int64 = 9007199254740991L
+
+///|
 fn integer_literal(value : Json, keyword : String) -> Int64 raise SchemaIssue {
   let raw = match value {
     Number(_, repr=Some(raw)) => raw
@@ -75,7 +78,7 @@ fn integer_literal(value : Json, keyword : String) -> Int64 raise SchemaIssue {
   let number = @string.parse_int64(raw) catch {
     _ => raise Unsupported("\{keyword} requires an integer literal")
   }
-  if number < -9007199254740991L || number > 9007199254740991L {
+  if number < -integer_literal_limit || number > integer_literal_limit {
     raise Unsupported("\{keyword} exceeds the exact integer range")
   }
   number
@@ -123,13 +126,15 @@ fn compile_integer(
         if value != Json::string("integer") {
           raise Unsupported("integer branches must retain type integer")
         }
-      "minimum" => {
-        let value = integer_literal(value, key)
-        lower = Some(value.max(lower.unwrap_or(value)))
+      "minimum" | "exclusiveMinimum" => {
+        let bound = integer_literal(value, key)
+        let point = if key == "exclusiveMinimum" { bound + 1L } else { bound }
+        lower = Some(point.max(lower.unwrap_or(point)))
       }
-      "maximum" => {
-        let value = integer_literal(value, key)
-        upper = Some(value.min(upper.unwrap_or(value)))
+      "maximum" | "exclusiveMaximum" => {
+        let bound = integer_literal(value, key)
+        let point = if key == "exclusiveMaximum" { bound - 1L } else { bound }
+        upper = Some(point.min(upper.unwrap_or(point)))
       }
       "enum" =>
         values = Some(restrict_integer_values(values, enum_members(value), key))
@@ -162,16 +167,16 @@ fn compile_integer(
         let point = interval.lower
         lower.unwrap_or(point) <= point && point <= upper.unwrap_or(point)
       })
-    None =>
-      match (lower, upper) {
-        (Some(lower), Some(upper)) =>
-          if lower <= upper {
-            [{ lower, upper, }]
-          } else {
-            []
-          }
-        _ => raise Unsupported("integer schemas must have finite bounds")
+    None => {
+      // Supported assertions treat each outer tail uniformly.
+      let lower = lower.unwrap_or(-integer_literal_limit - 1L)
+      let upper = upper.unwrap_or(integer_literal_limit + 1L)
+      if lower <= upper {
+        [{ lower, upper, }]
+      } else {
+        []
       }
+    }
   }
 }
 

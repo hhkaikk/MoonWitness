@@ -19,7 +19,7 @@ test "finds and repairs a hole in a bounded integer schema" {
 test "unknown assertions and rounded bounds cannot produce compatibility" {
   let cases = [
     "{\"type\":\"integer\",\"minimum\":1,\"maximum\":100,\"multipleOf\":2}", "{\"type\":\"integer\",\"minimum\":1.00000000000000001,\"maximum\":100}",
-    "{\"type\":\"integer\",\"minimum\":1,\"maximum\":100,\"maximum\":200}", "{\"type\":\"integer\",\"minimum\":1}",
+    "{\"type\":\"integer\",\"minimum\":1,\"maximum\":100,\"maximum\":200}", "{\"type\":\"number\",\"minimum\":1}",
     "{\"type\":\"integer\",\"minimum\":1,\"maximum\":9007199254740992}", "{\"type\":\"integer\",\"minimum\":1,\"maximum\":100,\"anyOf\":[]}",
   ]
   let source = "{\"type\":\"integer\",\"minimum\":1,\"maximum\":100}"

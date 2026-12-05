@@ -158,3 +158,29 @@ test "empty schema objects and true accept arbitrary property values" {
     ({ "status": "compatible" } : Json),
   )
 }
+
+///|
+fn repeated_object(depth : Int32) -> String {
+  let mut schema = "true"
+  for _ in 0..<depth {
+    schema = "{\"type\":\"object\",\"required\":[\"a\",\"b\"],\"additionalProperties\":\{schema}}"
+  }
+  schema
+}
+
+///|
+test "object comparison does not eagerly expand shared additional property rules" {
+  let schema = repeated_object(24)
+  assert_eq(
+    compare_schemas(schema, schema).to_json(),
+    ({ "status": "compatible" } : Json),
+  )
+}
+
+///|
+test "large object counterexamples respect the output budget" {
+  match compare_schemas(repeated_object(15), "false") {
+    Unknown(reason) => assert_true(reason.contains("output size"))
+    _ => fail("expected the expanded witness to exceed the output budget")
+  }
+}

@@ -32,7 +32,7 @@ moon run cmd/cli -- request examples/orders-shipping-old.json examples/orders-sh
 
 使用 `schema SOURCE.json TARGET.json` 时检查源 Schema 是否包含于目标 Schema。使用 `request OLD.json NEW.json PATH METHOD` 检查旧请求数据能否被新接口接受。使用 `response OLD.json NEW.json PATH METHOD STATUS` 检查新响应数据能否被旧客户端接受。后两种命令只比较指定位置的 `application/json` 载荷。
 
-退出码分别是 `0` 兼容、`1` 不兼容、`2` 无法判定或输入错误。遇到暂不支持的规则会返回带原因的 `unknown`。
+退出码分别是 `0` 兼容、`1` 不兼容、`2` 无法判定或输入错误。遇到暂不支持的规则，或找到的反例超过输出预算，会返回带原因的 `unknown`。
 
 ## 当前支持范围
 

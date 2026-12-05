@@ -54,6 +54,12 @@ priv enum CompiledSchema {
 }
 
 ///|
+priv enum Witness {
+  Literal(Json)
+  ObjectWitness(ObjectShape, (String, Witness)?)
+}
+
+///|
 priv enum Domain {
   Integers(Array[Interval])
   Strings(Array[String])
@@ -276,15 +282,57 @@ fn missing_scalar(source : Domain, target : Domain?) -> Json? {
 }
 
 ///|
-fn find_witness(source : CompiledSchema, target : CompiledSchema) -> Json? {
+fn has_value(schema : CompiledSchema) -> Bool {
+  match schema {
+    AnyValue => true
+    NoValue => false
+    Scalar(Integers(intervals)) => !intervals.is_empty()
+    Scalar(Strings(strings)) => !strings.is_empty()
+    Record(shape) => shape.inhabited
+  }
+}
+
+///|
+fn find_witness(source : CompiledSchema, target : CompiledSchema) -> Witness? {
   match (source, target) {
     (NoValue, _) | (_, AnyValue) => None
     // Every other supported domain rejects null.
-    (AnyValue, _) => Some(Json::null())
-    (Scalar(source), Scalar(target)) => missing_scalar(source, Some(target))
-    (Scalar(source), _) => missing_scalar(source, None)
+    (AnyValue, _) => Some(Literal(Json::null()))
+    (Scalar(source), Scalar(target)) =>
+      missing_scalar(source, Some(target)).map(value => Literal(value))
+    (Scalar(source), _) =>
+      missing_scalar(source, None).map(value => Literal(value))
     (Record(source), Record(target)) => object_witness(source, target)
-    (Record(source), _) => object_example(source).map(Json::object)
+    (Record(source), _) if source.inhabited => Some(ObjectWitness(source, None))
+    (Record(_), _) => None
+  }
+}
+
+///|
+fn spend_output_budget(
+  budget : Ref[Int32],
+  units : Int32,
+) -> Unit raise SchemaIssue {
+  if units > budget.val {
+    raise Unsupported("counterexample exceeds the output size limit")
+  }
+  budget.val -= units
+}
+
+///|
+fn render_witness(
+  witness : Witness,
+  budget : Ref[Int32],
+) -> Json raise SchemaIssue {
+  spend_output_budget(budget, 1)
+  match witness {
+    Literal(String(text)) => {
+      spend_output_budget(budget, text.length())
+      Json::string(text)
+    }
+    Literal(value) => value
+    ObjectWitness(shape, replacement) =>
+      render_object(shape, replacement, budget)
   }
 }
 
@@ -293,7 +341,7 @@ fn compare_values(source : Json, target : Json) -> Verdict raise SchemaIssue {
   let source = compile_schema(source, "source")
   let target = compile_schema(target, "target")
   match find_witness(source, target) {
-    Some(value) => Incompatible(value)
+    Some(value) => Incompatible(render_witness(value, Ref(65536)))
     None => Compatible
   }
 }

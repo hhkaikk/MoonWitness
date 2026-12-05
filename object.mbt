@@ -3,6 +3,7 @@ priv struct ObjectShape {
   required : Map[String, Unit]
   properties : Map[String, CompiledSchema]
   additional : CompiledSchema
+  inhabited : Bool
 }
 
 ///|
@@ -41,7 +42,14 @@ fn compile_object(
       _ => check_annotation(key, value)
     }
   }
-  { required, properties, additional, }
+  let mut inhabited = true
+  for name, _ in required {
+    if !has_value(properties.get(name).unwrap_or(additional)) {
+      inhabited = false
+      break
+    }
+  }
+  { required, properties, additional, inhabited, }
 }
 
 ///|
@@ -50,26 +58,45 @@ fn ObjectShape::property(self : ObjectShape, name : String) -> CompiledSchema {
 }
 
 ///|
-fn object_example(shape : ObjectShape) -> Map[String, Json]? {
+fn render_object(
+  shape : ObjectShape,
+  replacement : (String, Witness)?,
+  budget : Ref[Int32],
+) -> Json raise SchemaIssue {
   let payload : Map[String, Json] = Map([])
+  let replaced_name = replacement.map(pair => pair.0)
   for name, _ in shape.required {
+    if replaced_name == Some(name) {
+      continue
+    }
+    spend_output_budget(budget, name.length())
     match find_witness(shape.property(name), NoValue) {
-      Some(value) => payload[name] = value
-      None => return None
+      Some(value) => payload[name] = render_witness(value, budget)
+      None =>
+        raise Unsupported("cannot render a witness for an empty object schema")
     }
   }
-  Some(payload)
+  if replacement is Some((name, value)) {
+    spend_output_budget(budget, name.length())
+    payload[name] = render_witness(value, budget)
+  }
+  Json::object(payload)
 }
 
 ///|
-fn object_witness(source : ObjectShape, target : ObjectShape) -> Json? {
-  guard object_example(source) is Some(payload) else { return None }
+fn object_witness(source : ObjectShape, target : ObjectShape) -> Witness? {
+  if !source.inhabited {
+    return None
+  }
+  if !target.inhabited {
+    return Some(ObjectWitness(source, None))
+  }
 
-  // This payload contains only the required source properties. Each further
-  // step changes one property, because the supported field rules are independent.
+  // A source object containing only its required names already misses this
+  // target requirement. Further checks compare independent property rules.
   for name, _ in target.required {
-    if !payload.contains(name) {
-      return Some(Json::object(payload))
+    if !source.required.contains(name) {
+      return Some(ObjectWitness(source, None))
     }
   }
 
@@ -80,25 +107,26 @@ fn object_witness(source : ObjectShape, target : ObjectShape) -> Json? {
   for name, _ in target.properties {
     names[name] = ()
   }
-  for name, _ in source.required {
-    names[name] = ()
-  }
   for name, _ in names {
     if find_witness(source.property(name), target.property(name)) is Some(value) {
-      payload[name] = value
-      return Some(Json::object(payload))
+      return Some(ObjectWitness(source, Some((name, value))))
     }
   }
 
   if find_witness(source.additional, target.additional) is Some(value) {
+    // Outside the declared names there is just one pair of rules to compare.
+    for name, _ in source.required {
+      if !names.contains(name) {
+        return Some(ObjectWitness(source, Some((name, value))))
+      }
+    }
     let mut name = "extra"
     let mut suffix = 2
     while names.contains(name) {
       name = "extra\{suffix}"
       suffix += 1
     }
-    payload[name] = value
-    return Some(Json::object(payload))
+    return Some(ObjectWitness(source, Some((name, value))))
   }
   None
 }

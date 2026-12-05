@@ -32,9 +32,9 @@ def check_request(entry, source, target, expected_exit):
     return json.loads(result.stdout)
 
 
-def check_shipping_example(entry):
-    old_path = ROOT / "examples" / "orders-shipping-old.json"
-    new_path = ROOT / "examples" / "orders-shipping-new.json"
+def check_order_witness(entry, case, expected):
+    old_path = ROOT / "examples" / f"orders-{case}-old.json"
+    new_path = ROOT / "examples" / f"orders-{case}-new.json"
     validators = []
     for path in (old_path, new_path):
         schema = order_schema(json.loads(path.read_text(encoding="utf-8")))
@@ -43,7 +43,6 @@ def check_shipping_example(entry):
     old, new = validators
 
     result = check_request(entry, old_path, new_path, 1)
-    expected = {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}}
     assert result == {"status": "incompatible", "witness": expected}, result
     assert old.is_valid(result["witness"])
     assert not new.is_valid(result["witness"])
@@ -112,8 +111,9 @@ def main():
             assert result.returncode == 2, (result.returncode, result.stdout, result.stderr)
             assert json.loads(result.stdout)["status"] == "unknown", result.stdout
 
-    check_shipping_example(entry)
-    print("Verified both request witnesses, all 100 quantities, the repair, and malformed input handling.")
+    check_order_witness(entry, "shipping", {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}})
+    check_order_witness(entry, "note", {"notify": False, "note": None})
+    print("Verified three request witnesses, all 100 quantities, the repair, and malformed input handling.")
 
 
 if __name__ == "__main__":

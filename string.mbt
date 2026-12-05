@@ -1,25 +1,48 @@
 ///|
 fn compile_string(fields : Map[String, Json]) -> Domain raise SchemaIssue {
-  let mut values = None
-  let mut constant = None
-  for key, value in fields {
-    match key {
-      "type" => ()
-      "enum" => values = Some(nonempty_array(value, key))
-      "const" => constant = Some(value)
-      _ => check_annotation(key, value)
+  check_literal_keywords(fields)
+  match literal_candidates(fields) {
+    None => Strings(AnyString)
+    Some(values) => {
+      let strings = []
+      for candidate in values {
+        if candidate is String(text) {
+          strings.push(text)
+        }
+      }
+      Strings(StringValues(strings))
     }
   }
-  let candidates = match (values, constant) {
-    (Some(items), _) => items
-    (None, Some(value)) => [value]
-    (None, None) => raise Unsupported("string schemas require enum or const")
+}
+
+///|
+fn missing_string(source : StringDomain, target : StringDomain?) -> Json? {
+  let accepted : Map[String, Unit] = Map([])
+  match target {
+    Some(AnyString) => return None
+    Some(StringValues(values)) =>
+      for value in values {
+        accepted[value] = ()
+      }
+    None => ()
   }
-  let result = []
-  for candidate in candidates {
-    if candidate is String(text) && constant.unwrap_or(candidate) == candidate {
-      result.push(text)
+  match source {
+    StringValues(values) => {
+      for value in values {
+        if !accepted.contains(value) {
+          return Some(Json::string(value))
+        }
+      }
+      None
+    }
+    AnyString => {
+      let mut value = ""
+      let mut index = 1
+      while accepted.contains(value) {
+        value = "value-\{index}"
+        index += 1
+      }
+      Some(Json::string(value))
     }
   }
-  Strings(result)
 }

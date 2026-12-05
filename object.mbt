@@ -13,7 +13,7 @@ fn compile_object(
 ) -> ObjectShape raise SchemaIssue {
   let required : Map[String, Unit] = Map([])
   let properties : Map[String, CompiledSchema] = Map([])
-  let mut additional = AnyValue
+  let mut additional = all_values
   for key, value in fields {
     match (key, value) {
       ("type", _) => ()
@@ -70,7 +70,7 @@ fn render_object(
       continue
     }
     spend_output_budget(budget, name.length())
-    match find_witness(shape.property(name), NoValue) {
+    match find_witness(shape.property(name), empty_value_set) {
       Some(value) => payload[name] = render_witness(value, budget)
       None =>
         raise Unsupported("cannot render a witness for an empty object schema")

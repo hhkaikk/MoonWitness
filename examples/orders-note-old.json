@@ -1,0 +1,27 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Example Orders API", "version": "1.0.0"},
+  "paths": {
+    "/orders": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["notify", "note"],
+                "properties": {
+                  "notify": {"type": "boolean"},
+                  "note": {"type": ["string", "null"]}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {"201": {"description": "Order created"}}
+      }
+    }
+  }
+}

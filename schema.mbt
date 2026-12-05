@@ -46,11 +46,26 @@ priv struct IntegerConstraints {
 }
 
 ///|
-priv enum CompiledSchema {
-  AnyValue
-  NoValue
+priv struct CompiledSchema {
+  non_null : NonNullDomain
+  accepts_null : Bool
+}
+
+///|
+priv enum NonNullDomain {
+  AnyNonNull
+  NoNonNull
   Scalar(Domain)
   Record(ObjectShape)
+}
+
+///|
+let all_values : CompiledSchema = { non_null: AnyNonNull, accepts_null: true, }
+
+///|
+let empty_value_set : CompiledSchema = {
+  non_null: NoNonNull,
+  accepts_null: false,
 }
 
 ///|
@@ -62,7 +77,14 @@ priv enum Witness {
 ///|
 priv enum Domain {
   Integers(Array[Interval])
-  Strings(Array[String])
+  Strings(StringDomain)
+  Booleans(Array[Bool])
+}
+
+///|
+priv enum StringDomain {
+  AnyString
+  StringValues(Array[String])
 }
 
 ///|
@@ -95,6 +117,33 @@ fn nonempty_array(
 }
 
 ///|
+fn check_literal_keywords(fields : Map[String, Json]) -> Unit raise SchemaIssue {
+  for key, value in fields {
+    match key {
+      "type" | "enum" | "const" => ()
+      _ => check_annotation(key, value)
+    }
+  }
+}
+
+///|
+fn literal_candidates(
+  fields : Map[String, Json],
+) -> Array[Json]? raise SchemaIssue {
+  let constant = fields.get("const")
+  match fields.get("enum") {
+    Some(value) => {
+      let members = nonempty_array(value, "enum")
+      match constant {
+        Some(value) => Some(if members.contains(value) { [value] } else { [] })
+        None => Some(members)
+      }
+    }
+    None => constant.map(value => [value])
+  }
+}
+
+///|
 fn integer_intervals(constraints : IntegerConstraints) -> Array[Interval] {
   // Supported assertions treat each outer tail uniformly.
   let lower = constraints.lower.unwrap_or(-integer_literal_limit - 1L)
@@ -118,7 +167,12 @@ fn compile_integer_branch(
   match value {
     False => []
     True => integer_intervals(constraints)
-    Object(fields) => compile_integer(fields, constraints, depth)
+    Object(fields) => {
+      if fields.get("type") is Some(kind) && kind != Json::string("integer") {
+        raise Unsupported("integer branches must retain type integer")
+      }
+      compile_integer(fields, constraints, depth)
+    }
     _ => raise Unsupported("expected an integer subschema or boolean")
   }
 }
@@ -158,10 +212,7 @@ fn compile_integer(
   let mut conjuncts = []
   for key, value in fields {
     match key {
-      "type" =>
-        if value != Json::string("integer") {
-          raise Unsupported("integer branches must retain type integer")
-        }
+      "type" => ()
       "minimum" | "exclusiveMinimum" => {
         let bound = integer_literal(value, key)
         let point = if key == "exclusiveMinimum" { bound + 1L } else { bound }
@@ -205,15 +256,85 @@ fn compile_integer(
 }
 
 ///|
-fn compile_scalar(fields : Map[String, Json]) -> Domain raise SchemaIssue {
-  match fields.get("type") {
-    Some(String("integer")) =>
-      Integers(
-        compile_integer(fields, { lower: None, upper: None, values: None, }, 0),
-      )
-    Some(String("string")) => compile_string(fields)
-    _ => raise Unsupported("expected explicit type integer or string")
+fn compile_boolean(fields : Map[String, Json]) -> Domain raise SchemaIssue {
+  check_literal_keywords(fields)
+  let choices = [false, true]
+  match literal_candidates(fields) {
+    None => Booleans(choices)
+    Some(members) =>
+      Booleans(choices.filter(value => members.contains(Json::boolean(value))))
   }
+}
+
+///|
+fn null_matches_literals(fields : Map[String, Json]) -> Bool raise SchemaIssue {
+  match literal_candidates(fields) {
+    None => true
+    Some(members) => members.contains(Json::null())
+  }
+}
+
+///|
+fn compile_non_null(
+  kind : String,
+  fields : Map[String, Json],
+  depth : Int32,
+) -> NonNullDomain raise SchemaIssue {
+  match kind {
+    "integer" =>
+      Scalar(
+        Integers(
+          compile_integer(
+            fields,
+            { lower: None, upper: None, values: None, },
+            0,
+          ),
+        ),
+      )
+    "string" => Scalar(compile_string(fields))
+    "boolean" => Scalar(compile_boolean(fields))
+    "object" => Record(compile_object(fields, depth))
+    _ => raise Unsupported("unsupported schema type: \{kind}")
+  }
+}
+
+///|
+fn compile_type_array(
+  kinds : Array[Json],
+  fields : Map[String, Json],
+  depth : Int32,
+) -> CompiledSchema raise SchemaIssue {
+  if kinds.is_empty() {
+    raise Unsupported("type must contain at least one type name")
+  }
+  let mut non_null_type = None
+  let mut includes_null = false
+  for kind in kinds {
+    match kind {
+      String("null") if !includes_null => includes_null = true
+      String("null") => raise Unsupported("type must contain unique type names")
+      String(name) if non_null_type is None => non_null_type = Some(name)
+      String(_) =>
+        raise Unsupported("type arrays support at most one non-null type")
+      _ => raise Unsupported("type must contain string type names")
+    }
+  }
+  let non_null = match non_null_type {
+    Some(name) => compile_non_null(name, fields, depth)
+    None => {
+      check_literal_keywords(fields)
+      NoNonNull
+    }
+  }
+  let accepts_null = if includes_null {
+    if fields.contains("anyOf") || fields.contains("allOf") {
+      raise Unsupported("nullable types with composition are unsupported")
+    }
+    null_matches_literals(fields)
+  } else {
+    false
+  }
+  { non_null, accepts_null, }
 }
 
 ///|
@@ -225,17 +346,27 @@ fn compile_shape(
     raise Unsupported("object schema exceeds the nesting depth limit")
   }
   match value {
-    True => AnyValue
-    False => NoValue
+    True => all_values
+    False => empty_value_set
     Object(fields) =>
       match fields.get("type") {
-        Some(String("object")) => Record(compile_object(fields, depth))
-        Some(_) => Scalar(compile_scalar(fields))
+        Some(String("null")) => {
+          check_literal_keywords(fields)
+          { non_null: NoNonNull, accepts_null: null_matches_literals(fields), }
+        }
+        Some(String(kind)) =>
+          {
+            non_null: compile_non_null(kind, fields, depth),
+            accepts_null: false,
+          }
+        Some(Array(kinds)) => compile_type_array(kinds, fields, depth)
+        Some(_) =>
+          raise Unsupported("type must be a string or array of type names")
         None => {
           for key, value in fields {
             check_annotation(key, value)
           }
-          AnyValue
+          all_values
         }
       }
     _ => raise Unsupported("expected a schema object or boolean")
@@ -265,15 +396,20 @@ fn missing_scalar(source : Domain, target : Domain?) -> Json? {
       })
     }
     Strings(source) => {
-      let accepted : Map[String, Unit] = Map([])
-      if target is Some(Strings(values)) {
-        for value in values {
-          accepted[value] = ()
-        }
+      let target = match target {
+        Some(Strings(values)) => Some(values)
+        _ => None
+      }
+      missing_string(source, target)
+    }
+    Booleans(source) => {
+      let target = match target {
+        Some(Booleans(values)) => values
+        _ => []
       }
       for value in source {
-        if !accepted.contains(value) {
-          return Some(Json::string(value))
+        if !target.contains(value) {
+          return Some(Json::boolean(value))
         }
       }
       None
@@ -283,21 +419,30 @@ fn missing_scalar(source : Domain, target : Domain?) -> Json? {
 
 ///|
 fn has_value(schema : CompiledSchema) -> Bool {
-  match schema {
-    AnyValue => true
-    NoValue => false
+  if schema.accepts_null {
+    return true
+  }
+  match schema.non_null {
+    AnyNonNull => true
+    NoNonNull => false
     Scalar(Integers(intervals)) => !intervals.is_empty()
-    Scalar(Strings(strings)) => !strings.is_empty()
+    Scalar(Strings(AnyString)) => true
+    Scalar(Strings(StringValues(strings))) => !strings.is_empty()
+    Scalar(Booleans(values)) => !values.is_empty()
     Record(shape) => shape.inhabited
   }
 }
 
 ///|
 fn find_witness(source : CompiledSchema, target : CompiledSchema) -> Witness? {
-  match (source, target) {
-    (NoValue, _) | (_, AnyValue) => None
-    // Every other supported domain rejects null.
-    (AnyValue, _) => Some(Literal(Json::null()))
+  if source.accepts_null && !target.accepts_null {
+    return Some(Literal(Json::null()))
+  }
+  match (source.non_null, target.non_null) {
+    (NoNonNull, _) | (_, AnyNonNull) => None
+    (AnyNonNull, NoNonNull) => Some(Literal(Json::boolean(false)))
+    (AnyNonNull, Record(_)) => Some(Literal(Json::string("")))
+    (AnyNonNull, Scalar(_)) => Some(Literal(Json::empty_object()))
     (Scalar(source), Scalar(target)) =>
       missing_scalar(source, Some(target)).map(value => Literal(value))
     (Scalar(source), _) =>

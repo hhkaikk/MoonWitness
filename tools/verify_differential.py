@@ -182,6 +182,52 @@ def multi_field_scenarios():
         )
 
 
+def primitive_type_scenarios():
+    # These constants and endpoints represent each class distinguished by
+    # the selected schemas, including values outside all their scalar types.
+    instances = (None, False, True, -2, -1, 0, 1, 2, "", "ready", "pending", "other", {}, [])
+    kinds = ("boolean", "string", "integer", "null")
+    members = (None, False, True, -1, 0, 1, "", "ready", "pending")
+    random = Random(9271)
+    rules = [{}]
+    for kind in kinds:
+        rules.append({"type": kind})
+        if kind != "null":
+            rules.append({"type": [kind, "null"]})
+    rules.extend(({"type": ["null"]}, {"type": ["integer"]}, True, False))
+    for _ in range(32):
+        kind = random.choice(kinds)
+        included = [kind, "null"] if kind != "null" and random.random() < 0.6 else kind
+        schema = {"type": included}
+        if random.random() < 0.7:
+            schema["enum"] = random.sample(members, random.randint(1, len(members)))
+        if random.random() < 0.4:
+            schema["const"] = random.choice(members)
+        if kind == "integer":
+            schema["minimum"] = random.randint(-1, 1)
+            schema["maximum"] = random.randint(-1, 1)
+        rules.append(schema)
+
+    for _ in range(96):
+        yield random.choice(rules), random.choice(rules), instances
+
+    # Each pair changes the rule for an OpenAPI-like property while leaving a
+    # separate boolean property required; every combination fits in this set.
+    object_values = {"notify": (False, True), "note": instances}
+    for index in range(24):
+        source = {
+            "type": "object",
+            "properties": {"notify": {"type": "boolean"}, "note": random.choice(rules)},
+            "required": ["notify", "note"],
+            "additionalProperties": False,
+        }
+        target = deepcopy(source)
+        target["properties"]["note"] = random.choice(rules)
+        if index % 3 == 0:
+            source["required"].pop()
+        yield source, target, object_instances(tuple(object_values), object_values)
+
+
 def check_case(entry, paths, source_schema, target_schema, instances):
     source, target = map(Draft202012Validator, (source_schema, target_schema))
     Draft202012Validator.check_schema(source_schema)
@@ -221,6 +267,7 @@ def main():
     cases = chain(
         ((source, target, scalar_and_single_field_instances(source)) for source, target in scenarios()),
         multi_field_scenarios(),
+        primitive_type_scenarios(),
     )
     with tempfile.TemporaryDirectory() as directory:
         paths = tuple(Path(directory) / name for name in ("source.json", "target.json"))

@@ -114,11 +114,12 @@ fn integer_intervals(constraints : IntegerConstraints) -> Array[Interval] {
 fn compile_integer_branch(
   value : Json,
   constraints : IntegerConstraints,
+  depth : Int32,
 ) -> Array[Interval] raise SchemaIssue {
   match value {
     False => []
     True => integer_intervals(constraints)
-    Object(fields) => compile_integer(fields, constraints)
+    Object(fields) => compile_integer(fields, constraints, depth)
     _ => raise Unsupported("expected an integer subschema or boolean")
   }
 }
@@ -146,7 +147,11 @@ fn restrict_integer_values(
 fn compile_integer(
   fields : Map[String, Json],
   inherited : IntegerConstraints,
+  depth : Int32,
 ) -> Array[Interval] raise SchemaIssue {
+  if depth > 64 {
+    raise Unsupported("integer schema exceeds the composition depth limit")
+  }
   let mut lower = inherited.lower
   let mut upper = inherited.upper
   let mut values = inherited.values
@@ -183,7 +188,7 @@ fn compile_integer(
     Some(items) => {
       let intervals = []
       for item in items {
-        for interval in compile_integer_branch(item, constraints) {
+        for interval in compile_integer_branch(item, constraints, depth + 1) {
           intervals.push(interval)
         }
       }
@@ -194,7 +199,7 @@ fn compile_integer(
   for item in conjuncts {
     result = intersect_intervals(
       result,
-      compile_integer_branch(item, constraints),
+      compile_integer_branch(item, constraints, depth + 1),
     )
   }
   result
@@ -205,7 +210,7 @@ fn compile_scalar(fields : Map[String, Json]) -> Domain raise SchemaIssue {
   match fields.get("type") {
     Some(String("integer")) =>
       Integers(
-        compile_integer(fields, { lower: None, upper: None, values: None, }),
+        compile_integer(fields, { lower: None, upper: None, values: None, }, 0),
       )
     Some(String("string")) => compile_string(fields)
     _ => raise Unsupported("expected explicit type integer or string")

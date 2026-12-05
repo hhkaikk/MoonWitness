@@ -26,7 +26,7 @@ moon run cmd/cli -- request examples/orders-old.json examples/orders-new.json /o
 
 ## 当前支持范围
 
-- **整数**。支持有界和无界区间、开闭边界、`enum`、`const`、`anyOf` 和 `allOf`。数字常量接受绝对值不超过 9007199254740991 的十进制整数写法。
+- **整数**。支持有界和无界区间、开闭边界、`enum`、`const`、`anyOf` 和 `allOf`。数字常量接受绝对值不超过 9007199254740991 的十进制整数写法。组合规则最多下探 64 层。
 - **字符串和对象**。支持通过 `enum` 或 `const` 限定的字符串。对象可声明一个必填的整数或字符串属性，并用布尔型 `additionalProperties` 控制额外属性。
 - **OpenAPI 3.1**。读取 JSON 格式的文档，按路径、方法及响应状态码选定载荷。支持直接指向 `components/requestBodies`、`components/responses` 或 `components/schemas` 的同文档引用链。外部引用、带同级关键字的引用以及嵌在属性或组合规则里的引用暂不支持。
 

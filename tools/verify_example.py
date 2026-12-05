@@ -68,7 +68,33 @@ def main():
         result = check_request(entry, OLD, repaired_path, 0)
         assert result == {"status": "compatible"}, result
 
-    print("Verified the JSON witness, all 100 quantities, and the repaired schema.")
+        invalid_path = Path(directory) / "bad-utf8.json"
+        invalid_path.write_bytes(b'{"type":"string","const":"\xff"}')
+        deep_path = Path(directory) / "deep.json"
+        depth = 1800
+        deep_path.write_text(
+            '{"type":"integer","allOf":['
+            + '{"allOf":[' * depth
+            + '{"const":1}'
+            + ']}' * (depth + 1),
+            encoding="utf-8",
+        )
+        for args in (
+            ["schema", str(invalid_path), str(invalid_path)],
+            ["schema", str(deep_path), str(deep_path)],
+            ["schema"],
+        ):
+            result = subprocess.run(
+                ["node", str(entry), *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+            )
+            assert result.returncode == 2, (result.returncode, result.stdout, result.stderr)
+            assert json.loads(result.stdout)["status"] == "unknown", result.stdout
+
+    print("Verified the witness, all 100 quantities, the repair, and malformed input handling.")
 
 
 if __name__ == "__main__":

@@ -22,12 +22,56 @@ fn openapi_member(value : Json, key : String) -> Json raise SchemaIssue {
 }
 
 ///|
+fn hex_digit(char : Char) -> Int32 raise SchemaIssue {
+  let char = char.to_ascii_lowercase()
+  if '0' <= char && char <= '9' {
+    char.to_int() - '0'.to_int()
+  } else if 'a' <= char && char <= 'f' {
+    char.to_int() - 'a'.to_int() + 10
+  } else {
+    raise Unsupported("invalid percent escape in OpenAPI reference")
+  }
+}
+
+///|
+fn decode_component_fragment(reference : String) -> String raise SchemaIssue {
+  if !reference.contains("%") {
+    return reference
+  }
+  let chars = reference.to_array()
+  let decoded = StringBuilder()
+  let mut index = 0
+  while index < chars.length() {
+    let char = chars[index]
+    if char == '%' {
+      if index + 2 >= chars.length() {
+        raise Unsupported("truncated percent escape in OpenAPI reference")
+      }
+      let code = hex_digit(chars[index + 1]) * 16 + hex_digit(chars[index + 2])
+      // OpenAPI component names and this pointer prefix only use ASCII.
+      if code > 127 {
+        raise Unsupported("non-ASCII component reference")
+      }
+      decoded.write_char(code.unsafe_to_char())
+      index += 3
+    } else {
+      decoded.write_char(char)
+      index += 1
+    }
+  }
+  decoded.to_string()
+}
+
+///|
 fn component_name(
   reference : String,
   group : String,
 ) -> String raise SchemaIssue {
   let prefix = "#/components/\{group}/"
-  match reference.strip_prefix(prefix) {
+  if !reference.has_prefix("#") {
+    raise Unsupported("expected a local OpenAPI reference under \{prefix}")
+  }
+  match decode_component_fragment(reference).strip_prefix(prefix) {
     Some(name) if !name.is_empty() &&
       name
       .iter()
@@ -72,6 +116,15 @@ fn resolve_component(
 }
 
 ///|
+fn is_openapi_31(version : String) -> Bool {
+  match version.strip_prefix("3.1.") {
+    Some(patch) =>
+      !patch.is_empty() && patch.iter().all(ch => '0' <= ch && ch <= '9')
+    None => false
+  }
+}
+
+///|
 fn extract_payload(
   document : String,
   path : String,
@@ -82,7 +135,7 @@ fn extract_payload(
   try {
     let root = parse_document(document, "document")
     match openapi_member(root, "openapi") {
-      String(version) if version.has_prefix("3.1.") => ()
+      String(version) if is_openapi_31(version) => ()
       _ => raise Unsupported("expected an OpenAPI 3.1 document")
     }
     if root is Object(fields) {

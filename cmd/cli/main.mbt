@@ -7,7 +7,8 @@ priv suberror InputError {
 extern "js" fn read_file(path : String) -> FixedArray[String] =
   #| function(path) {
   #|   try {
-  #|     return ["", require("node:fs").readFileSync(path, "utf8")];
+  #|     const bytes = require("node:fs").readFileSync(path);
+  #|     return ["", new TextDecoder("utf-8", { fatal: true }).decode(bytes)];
   #|   } catch (error) {
   #|     return [String(error.message), ""];
   #|   }
@@ -58,10 +59,7 @@ fn run(args : Array[String]) -> @moonwitness.Verdict raise InputError {
         http_method,
         Response(status),
       )
-    _ => {
-      print_usage()
-      @env.exit(2)
-    }
+    _ => @moonwitness.Unknown("invalid arguments; use --help for usage")
   }
 }
 

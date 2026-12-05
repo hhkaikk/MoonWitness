@@ -1,10 +1,14 @@
 ///|
-fn referenced_openapi(schema : Json) -> String {
+fn referenced_openapi(
+  schema : Json,
+  schema_ref~ : String = "#/components/schemas/Payload",
+  version~ : String = "3.1.0",
+) -> String {
   let content : Json = {
-    "application/json": { "schema": { "$ref": "#/components/schemas/Payload" } },
+    "application/json": { "schema": { "$ref": Json::string(schema_ref) } },
   }
   let document : Json = {
-    "openapi": "3.1.0",
+    "openapi": Json::string(version),
     "components": {
       "schemas": { "Payload": schema },
       "requestBodies": { "Order": { "content": content } },
@@ -20,6 +24,37 @@ fn referenced_openapi(schema : Json) -> String {
     },
   }
   document.stringify()
+}
+
+///|
+test "decodes a same-document fragment before resolving the component" {
+  let schema : Json = { "type": "integer", "minimum": 1, "maximum": 3 }
+  let old = referenced_openapi(schema)
+  let next = referenced_openapi(
+    schema,
+    schema_ref="#%2fcomponents/schemas/%50ayload",
+  )
+  assert_eq(
+    compare_openapi(old, next, "/orders", "post", Request).to_json(),
+    ({ "status": "compatible" } : Json),
+  )
+}
+
+///|
+test "refuses malformed OpenAPI patch versions and fragment escapes" {
+  let schema : Json = { "type": "integer", "minimum": 1, "maximum": 3 }
+  let old = referenced_openapi(schema)
+  for
+    next in [
+      referenced_openapi(schema, version="3.1.preview"),
+      referenced_openapi(schema, schema_ref="#/components/schemas/%5"),
+      referenced_openapi(schema, schema_ref="#/components/schemas/%+0ayload"),
+    ] {
+    match compare_openapi(old, next, "/orders", "post", Request) {
+      Unknown(_) => ()
+      _ => fail("expected unknown for malformed input")
+    }
+  }
 }
 
 ///|

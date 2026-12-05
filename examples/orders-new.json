@@ -1,0 +1,31 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Example Orders API", "version": "1.1.0"},
+  "paths": {
+    "/orders": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["quantity"],
+                "properties": {
+                  "quantity": {
+                    "type": "integer",
+                    "anyOf": [
+                      {"minimum": 1, "maximum": 50},
+                      {"minimum": 52, "maximum": 100}
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {"201": {"description": "Order created"}}
+      }
+    }
+  }
+}

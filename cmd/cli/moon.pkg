@@ -1,0 +1,8 @@
+import {
+  "hhkaikk/moonwitness",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "js"

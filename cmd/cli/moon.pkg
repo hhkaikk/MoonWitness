@@ -1,6 +1,7 @@
 import {
   "hhkaikk/moonwitness",
   "moonbitlang/core/env",
+  "moonbitlang/core/json",
 }
 
 pkgtype(kind: "executable")

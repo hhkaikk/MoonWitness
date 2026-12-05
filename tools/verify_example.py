@@ -22,16 +22,82 @@ def order_schema(document):
     ]["schema"]
 
 
-def check_request(entry, source, target, expected_exit):
+def run_cli(entry, args, expected_exit, *, defer_stdout=False):
+    launcher = ["node"]
+    if defer_stdout:
+        # Exercise an asynchronous stdout pipe even on synchronous hosts.
+        launcher += ["-e", """
+const write = process.stdout.write.bind(process.stdout);
+process.stdout.write = chunk => {
+  setImmediate(() => write(chunk));
+  return true;
+};
+require(process.argv[1]);
+"""]
     result = subprocess.run(
-        ["node", str(entry), "request", str(source), str(target), "/orders", "post"],
+        [*launcher, str(entry), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=15,
     )
     if result.returncode != expected_exit:
         raise AssertionError((result.returncode, result.stdout, result.stderr))
     return json.loads(result.stdout)
+
+
+def check_request(entry, source, target, expected_exit):
+    return run_cli(
+        entry, ["request", str(source), str(target), "/orders", "post"], expected_exit,
+    )
+
+
+def check_batch(entry, directory):
+    files = []
+    for source_path in (OLD, NEW):
+        document = json.loads(source_path.read_text(encoding="utf-8"))
+        document["paths"]["/orders"]["post"]["responses"]["201"]["content"] = {
+            "application/json": {"schema": {"type": "integer", "minimum": 1}},
+        }
+        output = Path(directory) / f"batch-{source_path.name}"
+        output.write_text(json.dumps(document), encoding="utf-8")
+        files.append(str(output))
+
+    manifest = Path(directory) / "checks.json"
+    command = ["batch", *files, str(manifest)]
+    request = {"path": "/orders", "method": "post", "kind": "request"}
+    unknown = {**request, "path": "/missing"}
+    response = {**request, "kind": "response", "status": "201"}
+    for checks, expected_exit, expected_status, expected_outcomes in (
+        ([unknown, request, response], 1, "incompatible", ["unknown", "incompatible", "compatible"]),
+        ([response, unknown], 2, "unknown", ["compatible", "unknown"]),
+        ([response], 0, "compatible", ["compatible"]),
+    ):
+        manifest.write_text(json.dumps(checks), encoding="utf-8")
+        report = run_cli(entry, command, expected_exit)
+        assert report["status"] == expected_status, report
+        assert report["summary"] == {
+            status: expected_outcomes.count(status)
+            for status in ("compatible", "incompatible", "unknown")
+        }, report
+        assert len(report["checks"]) == len(checks), report
+        for expected_check, expected_outcome, result in zip(
+            checks, expected_outcomes, report["checks"], strict=True,
+        ):
+            assert {key: value for key, value in result.items() if key != "verdict"} == expected_check
+            assert result["verdict"]["status"] == expected_outcome, result
+            if expected_outcome == "incompatible":
+                assert result["verdict"]["witness"] == {"quantity": 51}, result
+
+    for invalid in ("[]", '["not an object"]', json.dumps([{**response, "status": 201}])):
+        manifest.write_text(invalid, encoding="utf-8")
+        report = run_cli(entry, command, 2)
+        assert report["status"] == "unknown" and "reason" in report, report
+
+    manifest.write_text(json.dumps([request] * 400), encoding="utf-8")
+    report = run_cli(entry, command, 1, defer_stdout=True)
+    assert report["summary"] == {"compatible": 0, "incompatible": 400, "unknown": 0}
+    assert len(report["checks"]) == 400
 
 
 def check_order_witness(entry, case, expected):
@@ -106,15 +172,10 @@ def main():
             ["schema", str(deep_path), str(deep_path)],
             ["schema"],
         ):
-            result = subprocess.run(
-                ["node", str(entry), *args],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=15,
-            )
-            assert result.returncode == 2, (result.returncode, result.stdout, result.stderr)
-            assert json.loads(result.stdout)["status"] == "unknown", result.stdout
+            result = run_cli(entry, args, 2)
+            assert result["status"] == "unknown", result
+
+        check_batch(entry, directory)
 
     check_order_witness(entry, "shipping", {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}})
     check_order_witness(entry, "note", {"notify": False, "note": None})
@@ -128,7 +189,7 @@ def main():
         "batch",
         {"lines": [{"sku": "A17", "quantity": 2}, {"sku": "A17", "quantity": 1}]},
     )
-    print("Verified five request witnesses, all 100 quantities, the repair, and malformed input handling.")
+    print("Verified five request witnesses, batch outcomes, all 100 quantities, the repair, and malformed input handling.")
 
 
 if __name__ == "__main__":

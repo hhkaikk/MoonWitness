@@ -1,6 +1,13 @@
 ///|
 priv suberror InputError {
   CannotRead(String)
+  InvalidChecks(String)
+}
+
+///|
+priv struct CommandResult {
+  output : Json
+  exit_code : Int32
 }
 
 ///|
@@ -13,6 +20,11 @@ extern "js" fn read_file(path : String) -> FixedArray[String] =
   #|     return [String(error.message), ""];
   #|   }
   #| }
+
+///|
+// Allow Node to flush reports written to an asynchronous stdout pipe.
+extern "js" fn set_exit_code(code : Int32) -> Unit =
+  #| function(code) { process.exitCode = code; }
 
 ///|
 fn input(path : String) -> String raise InputError {
@@ -32,6 +44,7 @@ fn print_usage() -> Unit {
       #|  moon run cmd/cli -- schema SOURCE.json TARGET.json
       #|  moon run cmd/cli -- request OLD.json NEW.json PATH METHOD
       #|  moon run cmd/cli -- response OLD.json NEW.json PATH METHOD STATUS
+      #|  moon run cmd/cli -- batch OLD.json NEW.json CHECKS.json
       #|
       #|Results go to stdout as JSON. Exit status: 0 compatible, 1 incompatible, 2 unknown or invalid input.
     ),
@@ -64,19 +77,31 @@ fn run(args : Array[String]) -> @moonwitness.Verdict raise InputError {
 }
 
 ///|
+fn single_result(verdict : @moonwitness.Verdict) -> CommandResult {
+  let exit_code = match verdict {
+    Compatible => 0
+    Incompatible(_) => 1
+    Unknown(_) => 2
+  }
+  { output: verdict.to_json(), exit_code, }
+}
+
+///|
 fn main {
   let args = @env.args()
   if args is [_, _, "--help" | "-h"] {
     print_usage()
     return
   }
-  let result = run(args) catch {
-    CannotRead(reason) => @moonwitness.Unknown(reason)
+  let result = try {
+    match args {
+      [_, _, "batch", old, next, checks] => run_batch(old, next, checks)
+      _ => single_result(run(args))
+    }
+  } catch {
+    CannotRead(reason) | InvalidChecks(reason) =>
+      single_result(@moonwitness.Unknown(reason))
   }
-  println(result.to_json().stringify())
-  match result {
-    Compatible => ()
-    Incompatible(_) => @env.exit(1)
-    Unknown(_) => @env.exit(2)
-  }
+  println(result.output.stringify())
+  set_exit_code(result.exit_code)
 }

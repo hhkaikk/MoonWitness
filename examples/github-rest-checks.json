@@ -1,0 +1,5 @@
+[
+  {"path": "/emojis", "method": "get", "kind": "response", "status": "200"},
+  {"path": "/repos/{owner}/{repo}/topics", "method": "get", "kind": "response", "status": "200"},
+  {"path": "/versions", "method": "get", "kind": "response", "status": "200"}
+]

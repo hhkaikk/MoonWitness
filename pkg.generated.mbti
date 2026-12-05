@@ -8,11 +8,19 @@ import {
 // Values
 pub fn compare_openapi(String, String, String, String, Payload) -> Verdict
 
+pub fn compare_openapi_batch(String, String, Array[OpenApiCheck]) -> Array[Verdict]
+
 pub fn compare_schemas(String, String) -> Verdict
 
 // Errors
 
 // Types and methods
+pub(all) struct OpenApiCheck {
+  path : String
+  http_method : String
+  payload : Payload
+}
+
 pub(all) enum Payload {
   Request
   Response(String)

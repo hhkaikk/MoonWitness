@@ -64,6 +64,39 @@ moon run cmd/cli -- request examples/orders-batch-old.json examples/orders-batch
 
 退出码分别是 `0` 兼容、`1` 不兼容、`2` 无法判定或输入错误。遇到暂不支持的规则、比较超出工作量预算或反例超出输出预算，会返回带原因的 `unknown`。
 
+## 批量检查
+
+把 CI 需要保护的请求和响应放入 JSON 清单。方法名使用小写，请求项省略 `status`，响应项填写规范中对应的状态键，例如 `"201"`、`"2XX"` 或 `"default"`。
+
+```json
+[
+  {"path": "/orders", "method": "post", "kind": "request"},
+  {"path": "/orders", "method": "post", "kind": "response", "status": "201"}
+]
+```
+
+```sh
+moon run cmd/cli -- batch old.json new.json checks.json
+```
+
+每份规范只解析一次。报告按清单顺序返回结果，`summary` 汇总三类判定，`checks` 中每项保留自己的反例或原因。只要有一项不兼容，退出码为 `1`。其余情况下，有无法判定的项时返回 `2`，全部兼容时返回 `0`。
+
+## 在 MoonBit 项目中调用
+
+本地使用时，将消费方模块和 MoonWitness 放进同一个 `moon.work`。在消费方的 `moon.mod` 中导入模块 `hhkaikk/moonwitness@0.1.0`，并在它的 `moon.pkg` 中导入包 `hhkaikk/moonwitness`。 [MoonBit 工作区文档](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)
+
+```moonbit
+fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.Verdict] {
+  let checks : Array[@moonwitness.OpenApiCheck] = [
+    { path: "/orders", http_method: "post", payload: @moonwitness.Request },
+    { path: "/orders", http_method: "post", payload: @moonwitness.Response("201") },
+  ]
+  @moonwitness.compare_openapi_batch(old_spec, new_spec, checks)
+}
+```
+
+核心库也可以脱离 OpenAPI 使用。`compare_schemas(source, target)` 接收两份 JSON Schema，判断源规则允许的数据是否都能通过目标规则。
+
 ## 当前支持范围
 
 - **整数**。支持有界和无界区间、开闭边界、`enum`、`const`、`anyOf` 和 `allOf`。数字常量接受绝对值不超过 9007199254740991 的十进制整数写法。组合规则最多下探 64 层，区间处理超过求解预算时会返回 `unknown`。
@@ -95,8 +128,8 @@ python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 | `/repos/{owner}/{repo}/topics` | 兼容 |
 | `/versions` | 无法判定，Schema 使用了尚未处理的 `format` |
 
-将两份规范保存为命令中的文件，替换路径即可复跑。
+将两份规范保存为命令中的文件，运行仓库里的检查清单即可一次复跑这三个响应。预期汇总为 2 项兼容、1 项无法判定，退出码为 `2`。
 
 ```sh
-moon run cmd/cli -- response github-2022-11-28.json github-2026-03-10.json '/repos/{owner}/{repo}/topics' get 200
+moon run cmd/cli -- batch github-2022-11-28.json github-2026-03-10.json examples/github-rest-checks.json
 ```

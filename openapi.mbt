@@ -6,6 +6,20 @@ pub(all) enum Payload {
 }
 
 ///|
+/// Selects one request body or response status to check.
+pub(all) struct OpenApiCheck {
+  path : String
+  http_method : String
+  payload : Payload
+}
+
+///|
+priv enum PreparedOpenApi {
+  ParsedOpenApi(Json)
+  InvalidOpenApi(String)
+}
+
+///|
 fn openapi_member(value : Json, key : String) -> Json raise SchemaIssue {
   match value {
     Object(fields) => {
@@ -143,13 +157,50 @@ fn is_openapi_31(version : String) -> Bool {
 }
 
 ///|
-fn extract_payload(
-  document : String,
-  path : String,
-  http_method : String,
-  payload : Payload,
-  label : String,
-) -> Json raise SchemaIssue {
+fn validate_openapi_check(check : OpenApiCheck) -> Unit raise SchemaIssue {
+  if !check.path.has_prefix("/") {
+    raise Unsupported("expected an OpenAPI path starting with /")
+  }
+  match check.http_method {
+    "get"
+    | "put"
+    | "post"
+    | "delete"
+    | "options"
+    | "head"
+    | "patch"
+    | "trace" => ()
+    _ => raise Unsupported("expected a supported lowercase OpenAPI method")
+  }
+  if check.payload is Response(status) && !is_response_status(status) {
+    raise Unsupported(
+      "expected a response status code, status range, or default",
+    )
+  }
+}
+
+///|
+fn is_response_status(status : String) -> Bool {
+  if status == "default" {
+    return true
+  }
+  if status.length() != 3 {
+    return false
+  }
+  match status.to_array() {
+    [first, second, third] =>
+      '1' <= first &&
+      first <= '5' &&
+      (
+        (second == 'X' && third == 'X') ||
+        ('0' <= second && second <= '9' && '0' <= third && third <= '9')
+      )
+    _ => false
+  }
+}
+
+///|
+fn prepare_openapi(document : String, label : String) -> PreparedOpenApi {
   try {
     let root = parse_document(document, "document")
     match openapi_member(root, "openapi") {
@@ -164,9 +215,26 @@ fn extract_payload(
         _ => raise Unsupported("unsupported OpenAPI jsonSchemaDialect")
       }
     }
-    let path_item = openapi_member(openapi_member(root, "paths"), path)
-    let operation = openapi_member(path_item, http_method)
-    let body = match payload {
+    ParsedOpenApi(root)
+  } catch {
+    Unsupported(reason) => InvalidOpenApi("\{label}: \{reason}")
+  }
+}
+
+///|
+fn extract_payload(
+  document : PreparedOpenApi,
+  check : OpenApiCheck,
+  label : String,
+) -> Json raise SchemaIssue {
+  let root = match document {
+    ParsedOpenApi(root) => root
+    InvalidOpenApi(reason) => raise Unsupported(reason)
+  }
+  try {
+    let path_item = openapi_member(openapi_member(root, "paths"), check.path)
+    let operation = openapi_member(path_item, check.http_method)
+    let body = match check.payload {
       Request =>
         resolve_component(
           root,
@@ -192,6 +260,25 @@ fn extract_payload(
 }
 
 ///|
+fn compare_openapi_check(
+  old_document : PreparedOpenApi,
+  new_document : PreparedOpenApi,
+  check : OpenApiCheck,
+) -> Verdict {
+  try {
+    validate_openapi_check(check)
+    let old = extract_payload(old_document, check, "old document")
+    let next = extract_payload(new_document, check, "new document")
+    match check.payload {
+      Request => compare_values(old, next)
+      Response(_) => compare_values(next, old)
+    }
+  } catch {
+    Unsupported(reason) => Unknown(reason)
+  }
+}
+
+///|
 /// Compare one application/json payload schema in two OpenAPI 3.1
 /// documents. Request inclusion is old-to-new, and response inclusion is
 /// new-to-old for the selected status code.
@@ -202,18 +289,25 @@ pub fn compare_openapi(
   http_method : String,
   payload : Payload,
 ) -> Verdict {
-  try {
-    let old = extract_payload(
-      old_document, path, http_method, payload, "old document",
-    )
-    let next = extract_payload(
-      new_document, path, http_method, payload, "new document",
-    )
-    match payload {
-      Request => compare_values(old, next)
-      Response(_) => compare_values(next, old)
-    }
-  } catch {
-    Unsupported(reason) => Unknown(reason)
+  compare_openapi_check(
+    prepare_openapi(old_document, "old document"),
+    prepare_openapi(new_document, "new document"),
+    { path, http_method, payload, },
+  )
+}
+
+///|
+/// Parse the two OpenAPI documents once and return one verdict per check,
+/// in input order. An invalid or unsupported payload affects only its check.
+pub fn compare_openapi_batch(
+  old_document : String,
+  new_document : String,
+  checks : Array[OpenApiCheck],
+) -> Array[Verdict] {
+  if checks.is_empty() {
+    return []
   }
+  let old = prepare_openapi(old_document, "old document")
+  let next = prepare_openapi(new_document, "new document")
+  checks.map(check => compare_openapi_check(old, next, check))
 }

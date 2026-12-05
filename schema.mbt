@@ -168,8 +168,9 @@ fn compile_integer_branch(
     False => []
     True => integer_intervals(constraints)
     Object(fields) => {
-      if fields.get("type") is Some(kind) && kind != Json::string("integer") {
-        raise Unsupported("integer branches must retain type integer")
+      match fields.get("type") {
+        None | Some(String("integer")) | Some(Array([String("integer")])) => ()
+        _ => raise Unsupported("integer branches must retain type integer")
       }
       compile_integer(fields, constraints, depth)
     }

@@ -77,6 +77,21 @@ test "integer bounds constrain integers but leave explicitly allowed null intact
 }
 
 ///|
+test "accepts single-member integer type arrays inside composition branches" {
+  let nested =
+    #|{"type":["integer"],"anyOf":[{"type":["integer"],"minimum":1}]}
+  let plain = "{\"type\":\"integer\",\"minimum\":1}"
+  assert_eq(
+    compare_schemas(nested, plain).to_json(),
+    ({ "status": "compatible" } : Json),
+  )
+  assert_eq(
+    compare_schemas(plain, nested).to_json(),
+    ({ "status": "compatible" } : Json),
+  )
+}
+
+///|
 test "constructs a whole OpenAPI request when a required nullable field tightens" {
   let old_schema =
     #|{"type":"object","required":["enabled","shipping"],"properties":{"enabled":{"type":"boolean","const":true},"shipping":{"type":["object","null"],"required":["method"],"properties":{"method":{"type":"string"}}}}}

@@ -27,29 +27,24 @@ fn compile_object(
       }
     _ => raise Unsupported("object schemas must declare exactly one property")
   }
-  let property = schema_fields(property)
-  if property.get("type") != Some(Json::string("integer")) {
-    raise Unsupported("the required property must have explicit type integer")
-  }
   {
     field: Some(field),
-    intervals: compile_integer(property, { lower: None, upper: None, }),
+    domain: compile_scalar(schema_fields(property)),
     allow_extra,
   }
 }
 
 ///|
 fn wrap_witness(
-  value : Int64,
+  value : Json,
   field : String?,
   add_extra~ : Bool = false,
 ) -> Json {
-  let integer = Json::number(value.to_double())
   match field {
-    None => integer
+    None => value
     Some(field) => {
       let obj : Map[String, Json] = Map([])
-      obj[field] = integer
+      obj[field] = value
       if add_extra {
         let extra = if field == "extra" { "extra2" } else { "extra" }
         obj[extra] = Json::null()

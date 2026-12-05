@@ -55,8 +55,14 @@ priv struct Bounds {
 ///|
 priv struct CompiledSchema {
   field : String?
-  intervals : Array[Interval]
+  domain : Domain
   allow_extra : Bool
+}
+
+///|
+priv enum Domain {
+  Integers(Array[Interval])
+  Strings(Array[String])
 }
 
 ///|
@@ -129,6 +135,16 @@ fn compile_integer(
 }
 
 ///|
+fn compile_scalar(fields : Map[String, Json]) -> Domain raise SchemaIssue {
+  match fields.get("type") {
+    Some(String("integer")) =>
+      Integers(compile_integer(fields, { lower: None, upper: None, }))
+    Some(String("string")) => compile_string(fields)
+    _ => raise Unsupported("expected explicit type integer or string")
+  }
+}
+
+///|
 fn compile_schema(
   value : Json,
   label : String,
@@ -136,14 +152,8 @@ fn compile_schema(
   try {
     let fields = schema_fields(value)
     match fields.get("type") {
-      Some(String("integer")) =>
-        {
-          field: None,
-          intervals: compile_integer(fields, { lower: None, upper: None, }),
-          allow_extra: false,
-        }
       Some(String("object")) => compile_object(fields)
-      _ => raise Unsupported("expected explicit type integer or object")
+      _ => { field: None, domain: compile_scalar(fields), allow_extra: false, }
     }
   } catch {
     Unsupported(reason) => raise Unsupported("\{label}: \{reason}")
@@ -151,20 +161,49 @@ fn compile_schema(
 }
 
 ///|
+fn missing_value(source : Domain, target : Domain?) -> Json? {
+  match source {
+    Integers(source) => {
+      let target = match target {
+        Some(Integers(intervals)) => intervals
+        _ => []
+      }
+      first_uncovered(source, target).map(value => {
+        Json::number(value.to_double())
+      })
+    }
+    Strings(source) => {
+      let accepted : Map[String, Unit] = Map([])
+      if target is Some(Strings(values)) {
+        for value in values {
+          accepted[value] = ()
+        }
+      }
+      for value in source {
+        if !accepted.contains(value) {
+          return Some(Json::string(value))
+        }
+      }
+      None
+    }
+  }
+}
+
+///|
 fn compare_values(source : Json, target : Json) -> Verdict raise SchemaIssue {
   let source = compile_schema(source, "source")
   let target = compile_schema(target, "target")
-  // A number or an object with just the source field fails a different shape.
-  let target_intervals = if source.field == target.field {
-    target.intervals
+  // A scalar or an object with just the source field fails a different shape.
+  let target_domain = if source.field == target.field {
+    Some(target.domain)
   } else {
-    []
+    None
   }
-  match first_uncovered(source.intervals, target_intervals) {
+  match missing_value(source.domain, target_domain) {
     Some(value) => Incompatible(wrap_witness(value, source.field))
     None =>
       if source.allow_extra && !target.allow_extra {
-        match first_uncovered(source.intervals, []) {
+        match missing_value(source.domain, None) {
           Some(value) =>
             Incompatible(wrap_witness(value, source.field, add_extra=true))
           None => Compatible

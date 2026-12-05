@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hhkaikk/moonwitness"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn compare_openapi(String, String, String, String, Payload) -> Verdict
+
+pub fn compare_schemas(String, String) -> Verdict
+
+// Errors
+
+// Types and methods
+pub(all) enum Payload {
+  Request
+  Response(String)
+}
+
+pub(all) enum Verdict {
+  Compatible
+  Incompatible(@json.Json)
+  Unknown(String)
+}
+pub fn Verdict::to_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits

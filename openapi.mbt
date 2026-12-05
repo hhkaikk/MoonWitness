@@ -10,7 +10,7 @@ fn openapi_member(value : Json, key : String) -> Json raise SchemaIssue {
   match value {
     Object(fields) => {
       if fields.contains("$ref") {
-        raise Unsupported("OpenAPI references are not resolved")
+        raise Unsupported("unsupported OpenAPI reference at this location")
       }
       match fields.get(key) {
         Some(child) => child
@@ -19,6 +19,56 @@ fn openapi_member(value : Json, key : String) -> Json raise SchemaIssue {
     }
     _ => raise Unsupported("expected an OpenAPI object before \{key}")
   }
+}
+
+///|
+fn component_name(
+  reference : String,
+  group : String,
+) -> String raise SchemaIssue {
+  let prefix = "#/components/\{group}/"
+  match reference.strip_prefix(prefix) {
+    Some(name) if !name.is_empty() &&
+      name
+      .iter()
+      .all(ch => {
+        ('A' <= ch && ch <= 'Z') ||
+        ('a' <= ch && ch <= 'z') ||
+        ('0' <= ch && ch <= '9') ||
+        ch == '_' ||
+        ch == '-' ||
+        ch == '.'
+      }) => name.to_owned()
+    _ => raise Unsupported("expected a local OpenAPI reference under \{prefix}")
+  }
+}
+
+///|
+fn resolve_component(
+  root : Json,
+  value : Json,
+  group : String,
+) -> Json raise SchemaIssue {
+  let mut current = value
+  let seen : Map[String, Unit] = Map([])
+  while current is Object(fields) && fields.get("$ref") is Some(reference) {
+    if fields.length() != 1 {
+      raise Unsupported(
+        "OpenAPI references with sibling keywords are unsupported",
+      )
+    }
+    let name = match reference {
+      String(reference) => component_name(reference, group)
+      _ => raise Unsupported("OpenAPI $ref must be a string")
+    }
+    if seen.contains(name) {
+      raise Unsupported("cyclic OpenAPI reference: \{group}/\{name}")
+    }
+    seen[name] = ()
+    let components = openapi_member(root, "components")
+    current = openapi_member(openapi_member(components, group), name)
+  }
+  current
 }
 
 ///|
@@ -46,19 +96,32 @@ fn extract_payload(
     let path_item = openapi_member(openapi_member(root, "paths"), path)
     let operation = openapi_member(path_item, http_method)
     let body = match payload {
-      Request => openapi_member(operation, "requestBody")
+      Request =>
+        resolve_component(
+          root,
+          openapi_member(operation, "requestBody"),
+          "requestBodies",
+        )
       Response(code) =>
-        openapi_member(openapi_member(operation, "responses"), code)
+        resolve_component(
+          root,
+          openapi_member(openapi_member(operation, "responses"), code),
+          "responses",
+        )
     }
     let content = openapi_member(body, "content")
-    openapi_member(openapi_member(content, "application/json"), "schema")
+    let schema = openapi_member(
+      openapi_member(content, "application/json"),
+      "schema",
+    )
+    resolve_component(root, schema, "schemas")
   } catch {
     Unsupported(reason) => raise Unsupported("\{label}: \{reason}")
   }
 }
 
 ///|
-/// Compare one inline application/json payload schema in two OpenAPI 3.1
+/// Compare one application/json payload schema in two OpenAPI 3.1
 /// documents. Request inclusion is old-to-new, and response inclusion is
 /// new-to-old for the selected status code.
 pub fn compare_openapi(

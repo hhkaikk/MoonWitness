@@ -5,7 +5,7 @@ fn compile_string(fields : Map[String, Json]) -> Domain raise SchemaIssue {
   for key, value in fields {
     match key {
       "type" => ()
-      "enum" => values = Some(enum_members(value))
+      "enum" => values = Some(nonempty_array(value, key))
       "const" => constant = Some(value)
       _ => check_annotation(key, value)
     }

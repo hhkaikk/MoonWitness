@@ -85,10 +85,41 @@ fn integer_literal(value : Json, keyword : String) -> Int64 raise SchemaIssue {
 }
 
 ///|
-fn enum_members(value : Json) -> Array[Json] raise SchemaIssue {
+fn nonempty_array(
+  value : Json,
+  keyword : String,
+) -> Array[Json] raise SchemaIssue {
   match value {
     Array(items) if !items.is_empty() => items
-    _ => raise Unsupported("enum requires a nonempty array")
+    _ => raise Unsupported("\{keyword} requires a nonempty array")
+  }
+}
+
+///|
+fn integer_intervals(constraints : IntegerConstraints) -> Array[Interval] {
+  // Supported assertions treat each outer tail uniformly.
+  let lower = constraints.lower.unwrap_or(-integer_literal_limit - 1L)
+  let upper = constraints.upper.unwrap_or(integer_literal_limit + 1L)
+  match constraints.values {
+    Some(members) =>
+      members.filter(interval => {
+        lower <= interval.lower && interval.upper <= upper
+      })
+    None if lower <= upper => [{ lower, upper, }]
+    None => []
+  }
+}
+
+///|
+fn compile_integer_branch(
+  value : Json,
+  constraints : IntegerConstraints,
+) -> Array[Interval] raise SchemaIssue {
+  match value {
+    False => []
+    True => integer_intervals(constraints)
+    Object(fields) => compile_integer(fields, constraints)
+    _ => raise Unsupported("expected an integer subschema or boolean")
   }
 }
 
@@ -120,6 +151,7 @@ fn compile_integer(
   let mut upper = inherited.upper
   let mut values = inherited.values
   let mut branches = None
+  let mut conjuncts = []
   for key, value in fields {
     match key {
       "type" =>
@@ -137,47 +169,35 @@ fn compile_integer(
         upper = Some(point.min(upper.unwrap_or(point)))
       }
       "enum" =>
-        values = Some(restrict_integer_values(values, enum_members(value), key))
+        values = Some(
+          restrict_integer_values(values, nonempty_array(value, key), key),
+        )
       "const" => values = Some(restrict_integer_values(values, [value], key))
-      "anyOf" =>
-        match value {
-          Array(items) if !items.is_empty() => branches = Some(items)
-          _ => raise Unsupported("anyOf requires a nonempty array of schemas")
-        }
+      "anyOf" => branches = Some(nonempty_array(value, key))
+      "allOf" => conjuncts = nonempty_array(value, key)
       _ => check_annotation(key, value)
     }
   }
-  match branches {
+  let constraints = { lower, upper, values, }
+  let mut result = match branches {
     Some(items) => {
       let intervals = []
       for item in items {
-        let child = compile_integer(schema_fields(item), {
-          lower,
-          upper,
-          values,
-        })
-        for interval in child {
+        for interval in compile_integer_branch(item, constraints) {
           intervals.push(interval)
         }
       }
       intervals
     }
-    None if values is Some(members) =>
-      members.filter(interval => {
-        let point = interval.lower
-        lower.unwrap_or(point) <= point && point <= upper.unwrap_or(point)
-      })
-    None => {
-      // Supported assertions treat each outer tail uniformly.
-      let lower = lower.unwrap_or(-integer_literal_limit - 1L)
-      let upper = upper.unwrap_or(integer_literal_limit + 1L)
-      if lower <= upper {
-        [{ lower, upper, }]
-      } else {
-        []
-      }
-    }
+    None => integer_intervals(constraints)
   }
+  for item in conjuncts {
+    result = intersect_intervals(
+      result,
+      compile_integer_branch(item, constraints),
+    )
+  }
+  result
 }
 
 ///|

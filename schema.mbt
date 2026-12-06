@@ -34,6 +34,7 @@ fn check_annotation(key : String, value : Json) -> Unit raise SchemaIssue {
     // Both supported dialects use the format-annotation vocabulary.
     ("title" | "description" | "$comment" | "format", String(_)) => ()
     ("examples", Array(_)) => ()
+    ("default", _) | ("deprecated" | "nullable", True | False) => ()
     ("$schema", String("https://json-schema.org/draft/2020-12/schema")) => ()
     ("$schema", String("https://spec.openapis.org/oas/3.1/dialect/base")) => ()
     _ => raise Unsupported("unsupported schema keyword or value: \{key}")
@@ -61,6 +62,7 @@ priv enum NonNullDomain {
   Scalar(Domain)
   Record(ObjectShape)
   Sequence(ArrayShape)
+  Alternatives(Map[String, NonNullDomain])
 }
 
 ///|
@@ -76,13 +78,14 @@ let empty_value_set : CompiledSchema = {
 priv enum Witness {
   Literal(Json)
   StringWitness(Int64, Char)
-  ObjectWitness(ObjectShape, (String, Witness)?)
+  ObjectWitness(ObjectShape, Int64, ObjectMember?)
   ArrayWitness(ArrayShape, Int64, (Int32, Witness)?)
 }
 
 ///|
 priv enum Domain {
   Integers(Array[Interval])
+  Numbers
   Strings(StringDomain)
   Booleans(Array[Bool])
 }
@@ -217,8 +220,10 @@ fn compile_integer_branch(
     True => integer_intervals(constraints)
     Object(fields) => {
       match fields.get("type") {
-        None | Some(String("integer")) | Some(Array([String("integer")])) => ()
-        _ => raise Unsupported("integer branches must retain type integer")
+        None
+        | Some(String("integer" | "number"))
+        | Some(Array([String("integer" | "number")])) => ()
+        _ => raise Unsupported("integer branches must allow integers")
       }
       compile_integer(fields, constraints, depth)
     }
@@ -348,6 +353,14 @@ fn compile_non_null(
           ),
         ),
       )
+    "number" => {
+      for key, value in fields {
+        if key != "type" {
+          check_annotation(key, value)
+        }
+      }
+      Scalar(Numbers)
+    }
     "string" => Scalar(compile_string(fields))
     "boolean" => Scalar(compile_boolean(fields))
     "object" => Record(compile_object(fields, depth, integer_work))
@@ -408,8 +421,30 @@ fn compile_shape(
   match value {
     True => all_values
     False => empty_value_set
-    Object(fields) =>
-      match fields.get("type") {
+    Object(fields) => {
+      let kind = fields.get("type")
+      if fields.get("oneOf") is Some(branches) {
+        return compile_branch_composition(
+          fields, branches, "oneOf", depth, integer_work,
+        )
+      }
+      let integer = match kind {
+        Some(String("integer") | Array([String("integer")])) => true
+        _ => false
+      }
+      if !integer {
+        if fields.get("anyOf") is Some(branches) {
+          return compile_branch_composition(
+            fields, branches, "anyOf", depth, integer_work,
+          )
+        }
+        if fields.get("allOf") is Some(branches) {
+          return compile_branch_composition(
+            fields, branches, "allOf", depth, integer_work,
+          )
+        }
+      }
+      match kind {
         Some(String("null")) => {
           check_literal_keywords(fields)
           { non_null: NoNonNull, accepts_null: null_matches_literals(fields), }
@@ -430,6 +465,7 @@ fn compile_shape(
           all_values
         }
       }
+    }
     _ => raise Unsupported("expected a schema object or boolean")
   }
 }
@@ -453,12 +489,19 @@ fn missing_scalar(
     Integers(source) => {
       let target = match target {
         Some(Integers(intervals)) => intervals
+        Some(Numbers) => return None
         _ => []
       }
       first_uncovered(source, target).map(value => {
         Literal(Json::number(value.to_double()))
       })
     }
+    Numbers =>
+      if target is Some(Numbers) {
+        None
+      } else {
+        Some(Literal(Json::number(0.5)))
+      }
     Strings(source) => {
       let target = match target {
         Some(Strings(values)) => Some(values)
@@ -483,11 +526,13 @@ fn missing_scalar(
 
 ///|
 fn has_value(schema : CompiledSchema) -> Bool {
-  if schema.accepts_null {
-    return true
-  }
-  match schema.non_null {
-    AnyNonNull => true
+  schema.accepts_null || has_non_null_value(schema.non_null)
+}
+
+///|
+fn has_non_null_value(domain : NonNullDomain) -> Bool {
+  match domain {
+    AnyNonNull | Scalar(Numbers) | Alternatives(_) => true
     NoNonNull => false
     Scalar(Integers(intervals)) => !intervals.is_empty()
     Scalar(Strings(StringLengths(_))) => true
@@ -505,14 +550,28 @@ fn non_null_example(domain : NonNullDomain) -> Witness? {
     NoNonNull => None
     Scalar(Integers([first, ..])) =>
       Some(Literal(Json::number(first.lower.to_double())))
+    Scalar(Numbers) => Some(Literal(Json::number(0.5)))
     Scalar(Strings(domain)) => example_string(domain)
     Scalar(Booleans([first, ..])) => Some(Literal(Json::boolean(first)))
     Scalar(_) => None
-    Record(shape) if shape.inhabited => Some(ObjectWitness(shape, None))
+    Record(shape) if shape.inhabited =>
+      Some(ObjectWitness(shape, shape.minimum, None))
     Record(_) => None
     Sequence(shape) if shape.inhabited =>
       Some(ArrayWitness(shape, shape.minimum, None))
     Sequence(_) => None
+    Alternatives(branches) => {
+      let mut oversized = None
+      for _, branch in branches {
+        if non_null_example(branch) is Some(value) {
+          if witness_size_floor(value) <= output_size_limit.to_int64() {
+            return Some(value)
+          }
+          oversized = Some(value)
+        }
+      }
+      oversized
+    }
   }
 }
 
@@ -547,7 +606,7 @@ fn spend_scalar_work(
   match domain {
     Integers(intervals) => spend_comparison_work(work, intervals.length())
     Booleans(values) => spend_comparison_work(work, values.length())
-    Strings(StringLengths(_)) => spend_comparison_work(work, 1)
+    Numbers | Strings(StringLengths(_)) => spend_comparison_work(work, 1)
     Strings(StringValues(values)) => {
       spend_comparison_work(work, values.length())
       for value in values {
@@ -566,11 +625,49 @@ fn find_witness(
   if source.accepts_null && !target.accepts_null {
     return Some(Literal(Json::null()))
   }
-  match (source.non_null, target.non_null) {
+  find_non_null_witness(source.non_null, target.non_null, work)
+}
+
+///|
+fn find_non_null_witness(
+  source : NonNullDomain,
+  target : NonNullDomain,
+  work : Ref[Int32],
+) -> Witness? raise SchemaIssue {
+  match (source, target) {
     (NoNonNull, _) | (_, AnyNonNull) => None
     (AnyNonNull, NoNonNull) => Some(Literal(Json::boolean(false)))
+    (AnyNonNull, Alternatives(_)) => {
+      // A union can cover all JSON types while tightening one of them.
+      let unrestricted : Map[String, NonNullDomain] = Map([])
+      let compile_work = Ref(integer_work_limit)
+      for kind in ["number", "string", "boolean", "object", "array"] {
+        unrestricted[kind] = compile_non_null(kind, Map([]), 0, compile_work)
+      }
+      find_non_null_witness(Alternatives(unrestricted), target, work)
+    }
     (AnyNonNull, Record(_) | Sequence(_)) => Some(Literal(Json::string("")))
     (AnyNonNull, Scalar(_)) => Some(Literal(Json::empty_object()))
+    (Alternatives(branches), _) => {
+      let mut oversized = None
+      for _, branch in branches {
+        spend_comparison_work(work, 1)
+        if find_non_null_witness(branch, target, work) is Some(value) {
+          if witness_size_floor(value) <= output_size_limit.to_int64() {
+            return Some(value)
+          }
+          oversized = Some(value)
+        }
+      }
+      oversized
+    }
+    (_, Alternatives(branches)) => {
+      let target = match single_domain_kind(source) {
+        Some(kind) => branch_for_kind(branches, kind)
+        None => NoNonNull
+      }
+      find_non_null_witness(source, target, work)
+    }
     (Scalar(source), Scalar(target)) => {
       spend_scalar_work(work, source)
       spend_scalar_work(work, target)
@@ -591,17 +688,9 @@ fn witness_size_floor(witness : Witness) -> Int64 {
     Literal(String(text)) => 1L + text.length().to_int64()
     Literal(_) => 1L
     StringWitness(length, first) => 1L + string_witness_units(length, first)
-    ObjectWitness(shape, replacement) => {
-      let floor = 1L + shape.required.length().to_int64()
-      match replacement {
-        None => floor
-        Some((name, value)) =>
-          floor +
-          name.length().to_int64() +
-          witness_size_floor(value) -
-          (if shape.required.contains(name) { 1L } else { 0L })
-      }
-    }
+    ObjectWitness(_, length, Some(Include(name, value))) =>
+      length + name.length().to_int64() + witness_size_floor(value)
+    ObjectWitness(_, length, _) => 1L + length
     ArrayWitness(_, length, replacement) =>
       1L +
       length +
@@ -633,8 +722,8 @@ fn render_witness(
     }
     Literal(value) => value
     StringWitness(length, first) => render_string(length, first, budget)
-    ObjectWitness(shape, replacement) =>
-      render_object(shape, replacement, budget)
+    ObjectWitness(shape, length, change) =>
+      render_object(shape, length, change, budget)
     ArrayWitness(shape, length, replacement) =>
       render_array(shape, length, replacement, budget)
   }

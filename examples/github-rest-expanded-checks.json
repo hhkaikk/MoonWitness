@@ -1,0 +1,12 @@
+[
+  {"path":"/repos/{owner}/{repo}","method":"get","kind":"response","status":"200"},
+  {"path":"/repos/{owner}/{repo}/issues","method":"get","kind":"response","status":"200"},
+  {"path":"/repos/{owner}/{repo}/pulls","method":"get","kind":"response","status":"200"},
+  {"path":"/repos/{owner}/{repo}/releases","method":"get","kind":"response","status":"200"},
+  {"path":"/orgs/{org}","method":"get","kind":"response","status":"200"},
+  {"path":"/repos/{owner}/{repo}/issues","method":"post","kind":"request"},
+  {"path":"/repos/{owner}/{repo}/pulls","method":"post","kind":"request"},
+  {"path":"/repos/{owner}/{repo}/releases","method":"post","kind":"request"},
+  {"path":"/user/repos","method":"post","kind":"request"},
+  {"path":"/repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches","method":"post","kind":"request"}
+]

@@ -144,7 +144,7 @@ test "declines type arrays and combinations outside the documented fragment" {
   for
     schema in [
       "{\"type\":[]}", "{\"type\":[\"null\",\"null\"]}", "{\"type\":[\"string\",\"integer\"]}",
-      "{\"type\":[\"integer\",\"null\"],\"anyOf\":[{\"type\":\"integer\"}]}",
+      "{\"type\":[\"integer\",\"null\"],\"minimum\":0,\"anyOf\":[{\"type\":\"integer\"}]}",
     ] {
     match compare_schemas(schema, "true") {
       Unknown(_) => ()

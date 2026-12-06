@@ -1,0 +1,78 @@
+name: MoonWitness 测试
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: '3.12'
+
+      - name: 安装 MoonBit 1.0.0-rc1
+        env:
+          MOON_VERSION: 1.0.0-rc1+3c0520448
+          MOON_HOME: ${{ runner.temp }}/moonbit
+        run: |
+          cd "$RUNNER_TEMP"
+          download=https://cli.moonbitlang.com
+          version=${MOON_VERSION//+/%2B}
+          curl -fsSL --retry 1 --max-time 240 "$download/binaries/$version/moonbit-linux-x86_64.tar.gz" -o moonbit.tar.gz
+          curl -fsSL --retry 3 --max-time 30 "$download/cores/core-$version.tar.gz" -o core.tar.gz
+          sha256sum -c <<'SHA256'
+          113527a9037fe12e463e6ac1e7698116bf703730243096328e4ac7e2774307c0  moonbit.tar.gz
+          a3f7d82f1195e28ad9aad7b9b8b4cbca490cbf8146b306a376ea3beba4173751  core.tar.gz
+          SHA256
+          mkdir -p "$MOON_HOME/lib"
+          tar -xzf moonbit.tar.gz -C "$MOON_HOME"
+          tar -xzf core.tar.gz -C "$MOON_HOME/lib"
+          chmod +x "$MOON_HOME"/bin/* "$MOON_HOME/bin/internal/tcc"
+          export PATH="$MOON_HOME/bin:$PATH"
+          moon -C "$MOON_HOME/lib/core" bundle --target js --warn-list -a
+          moon -C "$MOON_HOME/lib/core" bundle --target wasm-gc --warn-list -a
+          moon version --all
+          echo "$MOON_HOME/bin" >> "$GITHUB_PATH"
+          echo "MOON_HOME=$MOON_HOME" >> "$GITHUB_ENV"
+
+      - name: 格式与静态检查
+        run: |
+          moon fmt --check
+          moon check --target js --no-mbti
+
+      - name: JavaScript 单元测试
+        run: moon test --target js
+
+      - name: Wasm GC 单元测试
+        run: moon test --target wasm-gc
+
+      - name: 构建 CLI 和安装校验器
+        run: |
+          moon build --target js
+          python -m pip install jsonschema==4.26.0
+
+      - name: 复验示例的反例
+        run: python tools/verify_example.py _build/js/debug/build/cmd/cli/cli.js
+
+      - name: 运行差分验证
+        run: python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js

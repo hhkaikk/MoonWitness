@@ -87,6 +87,8 @@ moon run cmd/cli -- batch old.json new.json checks.json
 
 每份规范只解析一次。报告按清单顺序返回结果，`summary` 汇总三类判定，`checks` 中每项保留自己的反例或原因。只要有一项不兼容，退出码为 `1`。其余情况下，有无法判定的项时返回 `2`，全部兼容时返回 `0`。
 
+[GitHub Actions 接入示例](examples/github-actions/README.md) 比较 PR 合并后的规范和基准分支上的规范，并将包括反例在内的 JSON 报告保存为附件。
+
 ## 在 MoonBit 项目中调用
 
 本地使用时，将消费方模块和 MoonWitness 放进同一个 `moon.work`。在消费方的 `moon.mod` 中导入模块 `hhkaikk/moonwitness@0.1.0`，并在它的 `moon.pkg` 中导入包 `hhkaikk/moonwitness`。 [MoonBit 工作区文档](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)
@@ -107,11 +109,12 @@ fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.Verd
 
 - **整数**。支持有界和无界区间、开闭边界、`enum`、`const`、`anyOf` 和 `allOf`。数字常量接受绝对值不超过 9007199254740991 的十进制整数写法。组合规则最多下探 64 层，区间处理超过求解预算时会返回 `unknown`。
 - **字符串、布尔值和空值**。支持通过 `enum` 或 `const` 限定取值。字符串支持 `minLength` 和 `maxLength`，按 Unicode 码点计数。`😀` 算一个码点，由 `e` 和组合重音组成的 `é` 算两个码点。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`pattern` 会返回 `unknown`。
-- **注解**。按 JSON Schema 2020-12 和 OpenAPI 3.1 默认方言的结构校验语义，`format` 和 `examples` 作为注解处理。应用额外启用的日期、邮箱等格式校验需要单独测试。声明自定义 Schema 方言时返回 `unknown`。 [JSON Schema 规范](https://json-schema.org/draft/2020-12/json-schema-validation#name-format-annotation-vocabular)
-- **可空类型**。`type` 数组支持只列 `null`，或一个非空类型和可选的 `null`。对可空标量，同级 `enum` 和 `const` 仍可排除空值。可空类型与同级 `anyOf` 或 `allOf` 组合时会返回 `unknown`。
-- **对象**。支持 `properties`、`required` 和 `additionalProperties`，包括多个必填或可选字段、嵌套对象，以及对额外属性值的约束。字段规则可以用上述类型、空 Schema 或布尔 Schema 表示。对象嵌套最多下探 64 层，存在跨字段依赖的规则会返回 `unknown`。
+- **普通数字**。支持无数值约束的 `number`，包含整数和小数。为 `number` 添加范围、`enum` 或 `const` 会返回 `unknown`。
+- **注解**。按 JSON Schema 2020-12 和 OpenAPI 3.1 默认方言，`format`、`examples`、`default` 和 `deprecated` 作为注解处理。旧版 `nullable` 布尔字段也作为元数据处理，空值由 `type` 和组合规则决定。应用额外启用的日期、邮箱等格式校验需要单独测试。声明自定义 Schema 方言时返回 `unknown`。 [JSON Schema 规范](https://json-schema.org/draft/2020-12/json-schema-validation)
+- **可空类型和组合规则**。`type` 数组可表达一个非空类型和可选的 `null`，标量的 `enum` 和 `const` 仍可排除空值。`anyOf` 可表达空值与对象组件等选项的并集，`oneOf` 支持按不同 JSON 类型区分的非空分支。同层的 `type` 可以进一步筛选这些分支，也可以与单分支 `allOf` 取交集。多个同类型对象组成的 `oneOf` 会返回 `unknown`。 [JSON Schema 组合规则](https://json-schema.org/draft/2020-12/json-schema-core#name-keywords-for-applying-subsc)
+- **对象**。支持 `properties`、`required`、`additionalProperties`、`minProperties` 和 `maxProperties`。属性数量下界和上界接受 0 到 9007199254740991 的十进制整数字面量，生成反例时会补齐必填字段和最小属性数。对象嵌套最多下探 64 层，存在跨字段依赖的规则会返回 `unknown`。
 - **数组**。支持 `minItems`、`maxItems`、`prefixItems` 和 `items`，也可在数组中使用已支持的对象或数组规则。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`prefixItems` 约束固定位置，其后的元素由 `items` 约束。`contains`、`uniqueItems` 和 `unevaluatedItems` 会返回 `unknown`。
-- **OpenAPI 3.1**。读取 JSON 格式的文档，按路径、方法及响应状态码选定载荷。支持同文档的请求体、响应体和 Schema 组件引用。Schema 引用可出现在载荷入口、对象属性、`additionalProperties`、数组元素规则和受支持的 `anyOf`、`allOf` 分支中，目标须为 `#/components/schemas/<名称>`。外部引用、循环引用、带同级关键字的引用、改变引用基地址的 `$id` 和超出展开预算的引用会返回 `unknown`。
+- **OpenAPI 3.1**。读取 JSON 格式的文档，按路径、方法及响应状态码选定载荷。支持同文档的请求体、响应体和 Schema 组件引用。Schema 引用可出现在载荷入口、对象属性、`additionalProperties`、数组元素规则和受支持的 `anyOf`、`oneOf`、`allOf` 分支中，目标须为 `#/components/schemas/<名称>`。外部引用、循环引用、带同级关键字的引用、改变引用基地址的 `$id` 和超出展开预算的引用会返回 `unknown`。
 
 ## 验证
 
@@ -139,4 +142,10 @@ python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 
 ```sh
 moon run cmd/cli -- batch github-2022-11-28.json github-2026-03-10.json examples/github-rest-checks.json
+```
+
+仓库、组织、issue、PR、release 和工作流的 [10 项扩展检查](examples/github-rest-expanded-checks.json) 复用同两份规范。当前结果是 6 项兼容、3 项不兼容、1 项无法判定。仓库详情、PR 列表和组织详情各生成一份响应反例，三份反例均能通过新版校验，并被旧版拒绝。issue 列表的应用所有者字段包含由两个对象组成的 `oneOf`，因此返回 `unknown`。
+
+```sh
+python tools/verify_public_examples.py _build/js/debug/build/cmd/cli/cli.js github-2022-11-28.json github-2026-03-10.json
 ```

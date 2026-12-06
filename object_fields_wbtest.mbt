@@ -130,7 +130,7 @@ test "an impossible required property makes the source empty" {
 test "rejects duplicate required fields and unsupported nested constraints" {
   for
     invalid in [
-      "{\"type\":\"object\",\"required\":[\"a\",\"a\"]}", "{\"type\":\"object\",\"properties\":{\"nested\":{\"type\":\"object\",\"minProperties\":2}}}",
+      "{\"type\":\"object\",\"required\":[\"a\",\"a\"]}", "{\"type\":\"object\",\"properties\":{\"nested\":{\"type\":\"object\",\"patternProperties\":{}}}}",
     ] {
     match compare_schemas(invalid, "true") {
       Unknown(_) => ()

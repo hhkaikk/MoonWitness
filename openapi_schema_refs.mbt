@@ -116,7 +116,7 @@ fn SchemaResolution::resolve_children(
       }
       ("additionalProperties" | "items", schema) =>
         self.resolve(schema, child_depth)
-      ("anyOf" | "allOf" | "prefixItems", Array(branches)) => {
+      ("anyOf" | "allOf" | "oneOf" | "prefixItems", Array(branches)) => {
         let rewritten_branches = []
         for branch in branches {
           rewritten_branches.push(self.resolve(branch, child_depth))

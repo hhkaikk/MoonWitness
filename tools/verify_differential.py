@@ -324,6 +324,57 @@ def annotation_scenarios():
     yield old, {**new, "maxLength": 9}, instances
 
 
+def object_cardinality_scenarios():
+    declared = ("a", "b", "c")
+    names = (*declared, "extra1", "extra2", "extra3")
+    absent = object()
+    # Three fresh names cover bounds up to 2 and expose an optional extra
+    # property even when every declared name is required.
+    instances = tuple(
+        {name: value for name, value in zip(names, row, strict=True) if value is not absent}
+        for row in product((absent, None, False, True), repeat=len(names))
+    )
+    rules = (True, False, {"type": "null"}, {"type": "boolean"}, {"type": "boolean", "const": True})
+
+    def make_object(random):
+        schema = {
+            "type": "object",
+            "properties": {name: random.choice(rules) for name in random.sample(declared, 2)},
+            "required": random.sample(declared, random.randrange(3)),
+            "additionalProperties": random.choice(rules),
+        }
+        if random.random() < 0.75:
+            schema["minProperties"] = random.randrange(3)
+        if random.random() < 0.75:
+            schema["maxProperties"] = random.randrange(3)
+        return schema
+
+    random = Random(5229)
+    for index in range(48):
+        source = make_object(random)
+        target = make_object(random) if index % 2 else {**source, "maxProperties": random.randrange(3)}
+        yield source, target, instances
+
+
+def composition_scenarios():
+    short = {"type": "string", "maxLength": 1}
+    integer = {"type": "integer"}
+    number = {"type": "number"}
+    null = {"type": "null"}
+    boolean = {"type": "boolean"}
+    cases = (
+        ({"oneOf": [short, number]}, {"anyOf": [short, integer]}),
+        ({"oneOf": [short, boolean, null]}, {"anyOf": [short, boolean]}),
+        ({"type": ["integer", "null"], "oneOf": [number, short]}, integer),
+        ({"type": ["boolean"], "allOf": [short]}, False),
+        ({"oneOf": [{"anyOf": [short, null]}, null]}, short),
+    )
+    instances = (None, False, True, 0, 0.5, "", "a", "aa", [], {})
+    for source, target in cases:
+        yield source, target, instances
+        yield target, source, instances
+
+
 def check_case(entry, paths, source_schema, target_schema, instances):
     source, target = map(Draft202012Validator, (source_schema, target_schema))
     Draft202012Validator.check_schema(source_schema)
@@ -367,6 +418,8 @@ def main():
         array_scenarios(),
         string_length_scenarios(),
         annotation_scenarios(),
+        object_cardinality_scenarios(),
+        composition_scenarios(),
     )
     with tempfile.TemporaryDirectory() as directory:
         paths = tuple(Path(directory) / name for name in ("source.json", "target.json"))

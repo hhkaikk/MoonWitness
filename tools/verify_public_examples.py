@@ -1,0 +1,70 @@
+"""Verify the pinned GitHub REST checks against independent payload validators."""
+
+import argparse
+import json
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+from referencing import Registry
+from referencing.jsonschema import DRAFT202012
+
+from verify_example import ROOT, run_cli
+
+
+def registry(uri, path):
+    document = json.loads(path.read_text(encoding="utf-8"))
+    return Registry().with_resource(uri, DRAFT202012.create_resource(document))
+
+
+def payload_pointer(check):
+    path = check["path"].replace("~", "~0").replace("/", "~1")
+    operation = f"#/paths/{path}/{check['method']}"
+    if check["kind"] == "request":
+        body = "requestBody"
+    else:
+        body = f"responses/{check['status']}"
+    return f"{operation}/{body}/content/application~1json/schema"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cli", type=Path)
+    parser.add_argument("old_spec", type=Path)
+    parser.add_argument("new_spec", type=Path)
+    args = parser.parse_args()
+    entry = args.cli.resolve()
+    if not entry.is_file():
+        parser.error(f"Build the MoonWitness JavaScript CLI first: {entry}")
+
+    uri = "urn:moonwitness:github-rest"
+    old = registry(uri, args.old_spec)
+    new = registry(uri, args.new_spec)
+    command = ["batch", str(args.old_spec), str(args.new_spec)]
+    simple = ROOT / "examples" / "github-rest-checks.json"
+    report = run_cli(entry, [*command, str(simple)], 0)
+    assert report["summary"] == {"compatible": 3, "incompatible": 0, "unknown": 0}
+
+    expanded = ROOT / "examples" / "github-rest-expanded-checks.json"
+    expected = (
+        "incompatible", "unknown", "incompatible", "compatible", "incompatible",
+        "compatible", "compatible", "compatible", "compatible", "compatible",
+    )
+    report = run_cli(entry, [*command, str(expanded)], 1)
+    assert report["summary"] == {"compatible": 6, "incompatible": 3, "unknown": 1}
+    for check, status in zip(report["checks"], expected, strict=True):
+        verdict = check["verdict"]
+        assert verdict["status"] == status, check
+        if status != "incompatible":
+            continue
+        source, target = (old, new) if check["kind"] == "request" else (new, old)
+        schema = {"$ref": uri + payload_pointer(check)}
+        witness = verdict["witness"]
+        Draft202012Validator(schema, registry=source).validate(witness)
+        target_error = next(Draft202012Validator(schema, registry=target).iter_errors(witness), None)
+        assert target_error is not None, check
+        print(f"{check['method'].upper()} {check['path']} fails the target's {target_error.validator} rule.")
+    print("Verified both GitHub REST manifests and all three counterexamples.")
+
+
+if __name__ == "__main__":
+    main()

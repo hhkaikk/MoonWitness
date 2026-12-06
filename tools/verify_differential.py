@@ -286,6 +286,36 @@ def array_scenarios():
     yield source, target, (list(row) for size in (1, 2) for row in product(inner, repeat=size))
 
 
+def string_length_scenarios():
+    literals = (None, "", "a", "\u4e2d", "\U0001f600", "\U0001f600a", "e\u0301")
+    alphabet = ("a", "\u4e2d", "\U0001f600", "e", "\u0301", "z")
+    # Include every literal and a fresh character for strings outside finite
+    # enums. Length 3 is above all generated bounds and nonempty literals.
+    instances = (
+        None,
+        *("".join(row) for length in range(4) for row in product(alphabet, repeat=length)),
+    )
+
+    def make_string(random):
+        schema = {"type": ["string", "null"] if random.random() < 0.35 else "string"}
+        if random.random() < 0.65:
+            schema["minLength"] = random.randrange(3)
+        if random.random() < 0.65:
+            schema["maxLength"] = random.randrange(3)
+        literal_rule = random.randrange(3)
+        if literal_rule == 0:
+            schema["const"] = random.choice(literals)
+        elif literal_rule == 1:
+            schema["enum"] = random.sample(literals, random.randint(1, len(literals)))
+        return schema
+
+    random = Random(202012)
+    for _ in range(32):
+        source, target = make_string(random), make_string(random)
+        yield source, target, instances
+        yield target, source, instances
+
+
 def check_case(entry, paths, source_schema, target_schema, instances):
     source, target = map(Draft202012Validator, (source_schema, target_schema))
     Draft202012Validator.check_schema(source_schema)
@@ -327,6 +357,7 @@ def main():
         multi_field_scenarios(),
         primitive_type_scenarios(),
         array_scenarios(),
+        string_length_scenarios(),
     )
     with tempfile.TemporaryDirectory() as directory:
         paths = tuple(Path(directory) / name for name in ("source.json", "target.json"))

@@ -179,6 +179,7 @@ def main():
 
     check_order_witness(entry, "shipping", {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}})
     check_order_witness(entry, "note", {"notify": False, "note": None})
+    check_order_witness(entry, "note-length", {"notify": False, "note": "a" * 101})
     check_order_witness(
         entry,
         "components",
@@ -189,7 +190,7 @@ def main():
         "batch",
         {"lines": [{"sku": "A17", "quantity": 2}, {"sku": "A17", "quantity": 1}]},
     )
-    print("Verified five request witnesses, batch outcomes, all 100 quantities, the repair, and malformed input handling.")
+    print("Verified six request witnesses, batch outcomes, all 100 quantities, the repair, and malformed input handling.")
 
 
 if __name__ == "__main__":

@@ -8,15 +8,6 @@ priv struct ArrayShape {
 }
 
 ///|
-fn array_length(value : Json, keyword : String) -> Int64 raise SchemaIssue {
-  let length = integer_literal(value, keyword)
-  if length < 0L {
-    raise Unsupported("\{keyword} requires a nonnegative length")
-  }
-  length
-}
-
-///|
 fn compile_array(
   fields : Map[String, Json],
   depth : Int32,
@@ -29,8 +20,8 @@ fn compile_array(
   for key, value in fields {
     match key {
       "type" => ()
-      "minItems" => minimum = array_length(value, key)
-      "maxItems" => maximum = Some(array_length(value, key))
+      "minItems" => minimum = nonnegative_length(value, key)
+      "maxItems" => maximum = Some(nonnegative_length(value, key))
       "prefixItems" =>
         for schema in nonempty_array(value, key) {
           prefix.push(compile_shape(schema, depth + 1, integer_work))

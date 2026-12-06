@@ -73,6 +73,7 @@ let empty_value_set : CompiledSchema = {
 ///|
 priv enum Witness {
   Literal(Json)
+  StringWitness(Int64, Char)
   ObjectWitness(ObjectShape, (String, Witness)?)
   ArrayWitness(ArrayShape, Int64, (Int32, Witness)?)
 }
@@ -86,7 +87,7 @@ priv enum Domain {
 
 ///|
 priv enum StringDomain {
-  AnyString
+  StringLengths(StringLengthRange)
   StringValues(Array[String])
 }
 
@@ -106,6 +107,18 @@ fn integer_literal(value : Json, keyword : String) -> Int64 raise SchemaIssue {
     raise Unsupported("\{keyword} exceeds the exact integer range")
   }
   number
+}
+
+///|
+fn nonnegative_length(
+  value : Json,
+  keyword : String,
+) -> Int64 raise SchemaIssue {
+  let length = integer_literal(value, keyword)
+  if length < 0L {
+    raise Unsupported("\{keyword} requires a nonnegative length")
+  }
+  length
 }
 
 ///|
@@ -430,7 +443,10 @@ fn compile_schema(
 }
 
 ///|
-fn missing_scalar(source : Domain, target : Domain?) -> Json? {
+fn missing_scalar(
+  source : Domain,
+  target : Domain?,
+) -> Witness? raise SchemaIssue {
   match source {
     Integers(source) => {
       let target = match target {
@@ -438,7 +454,7 @@ fn missing_scalar(source : Domain, target : Domain?) -> Json? {
         _ => []
       }
       first_uncovered(source, target).map(value => {
-        Json::number(value.to_double())
+        Literal(Json::number(value.to_double()))
       })
     }
     Strings(source) => {
@@ -455,7 +471,7 @@ fn missing_scalar(source : Domain, target : Domain?) -> Json? {
       }
       for value in source {
         if !target.contains(value) {
-          return Some(Json::boolean(value))
+          return Some(Literal(Json::boolean(value)))
         }
       }
       None
@@ -472,7 +488,7 @@ fn has_value(schema : CompiledSchema) -> Bool {
     AnyNonNull => true
     NoNonNull => false
     Scalar(Integers(intervals)) => !intervals.is_empty()
-    Scalar(Strings(AnyString)) => true
+    Scalar(Strings(StringLengths(_))) => true
     Scalar(Strings(StringValues(strings))) => !strings.is_empty()
     Scalar(Booleans(values)) => !values.is_empty()
     Record(shape) => shape.inhabited
@@ -487,9 +503,7 @@ fn non_null_example(domain : NonNullDomain) -> Witness? {
     NoNonNull => None
     Scalar(Integers([first, ..])) =>
       Some(Literal(Json::number(first.lower.to_double())))
-    Scalar(Strings(StringValues([first, ..]))) =>
-      Some(Literal(Json::string(first)))
-    Scalar(Strings(AnyString)) => Some(Literal(Json::string("")))
+    Scalar(Strings(domain)) => example_string(domain)
     Scalar(Booleans([first, ..])) => Some(Literal(Json::boolean(first)))
     Scalar(_) => None
     Record(shape) if shape.inhabited => Some(ObjectWitness(shape, None))
@@ -531,7 +545,7 @@ fn spend_scalar_work(
   match domain {
     Integers(intervals) => spend_comparison_work(work, intervals.length())
     Booleans(values) => spend_comparison_work(work, values.length())
-    Strings(AnyString) => spend_comparison_work(work, 1)
+    Strings(StringLengths(_)) => spend_comparison_work(work, 1)
     Strings(StringValues(values)) => {
       spend_comparison_work(work, values.length())
       for value in values {
@@ -558,7 +572,7 @@ fn find_witness(
     (Scalar(source), Scalar(target)) => {
       spend_scalar_work(work, source)
       spend_scalar_work(work, target)
-      missing_scalar(source, Some(target)).map(value => Literal(value))
+      missing_scalar(source, Some(target))
     }
     (Record(source), Record(target)) => object_witness(source, target, work)
     (Sequence(source), Sequence(target)) => array_witness(source, target, work)
@@ -574,10 +588,18 @@ fn witness_size_floor(witness : Witness) -> Int64 {
   match witness {
     Literal(String(text)) => 1L + text.length().to_int64()
     Literal(_) => 1L
-    ObjectWitness(shape, replacement) =>
-      1L +
-      shape.required.length().to_int64() +
-      replacement.map(pair => witness_size_floor(pair.1) - 1L).unwrap_or(0L)
+    StringWitness(length, first) => 1L + string_witness_units(length, first)
+    ObjectWitness(shape, replacement) => {
+      let floor = 1L + shape.required.length().to_int64()
+      match replacement {
+        None => floor
+        Some((name, value)) =>
+          floor +
+          name.length().to_int64() +
+          witness_size_floor(value) -
+          (if shape.required.contains(name) { 1L } else { 0L })
+      }
+    }
     ArrayWitness(_, length, replacement) =>
       1L +
       length +
@@ -608,6 +630,7 @@ fn render_witness(
       Json::string(text)
     }
     Literal(value) => value
+    StringWitness(length, first) => render_string(length, first, budget)
     ObjectWitness(shape, replacement) =>
       render_object(shape, replacement, budget)
     ArrayWitness(shape, length, replacement) =>

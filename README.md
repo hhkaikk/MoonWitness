@@ -40,6 +40,12 @@ moon run cmd/cli -- request examples/orders-note-old.json examples/orders-note-n
 {"status":"incompatible","witness":{"notify":false,"note":null}}
 ```
 
+如果新版把备注的 `maxLength` 从 200 缩到 100，同一个检查会生成一份包含 101 个 `a` 的旧请求，定位在 `note` 字段。
+
+```sh
+moon run cmd/cli -- request examples/orders-note-length-old.json examples/orders-note-length-new.json /orders post
+```
+
 订单也可以通过组件复用配送地址和配送方式。新版删掉组件中的 `pickup` 后，即使请求体本身的 Schema 没有修改，仍能发现这项变更：
 
 ```sh
@@ -100,7 +106,7 @@ fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.Verd
 ## 当前支持范围
 
 - **整数**。支持有界和无界区间、开闭边界、`enum`、`const`、`anyOf` 和 `allOf`。数字常量接受绝对值不超过 9007199254740991 的十进制整数写法。组合规则最多下探 64 层，区间处理超过求解预算时会返回 `unknown`。
-- **字符串、布尔值和空值**。支持普通字符串、`boolean` 和 `null`，以及通过 `enum` 或 `const` 限定这些类型的取值。
+- **字符串、布尔值和空值**。支持通过 `enum` 或 `const` 限定取值。字符串支持 `minLength` 和 `maxLength`，按 Unicode 码点计数。`😀` 算一个码点，由 `e` 和组合重音组成的 `é` 算两个码点。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`pattern` 和 `format` 会返回 `unknown`。
 - **可空类型**。`type` 数组支持只列 `null`，或一个非空类型和可选的 `null`。对可空标量，同级 `enum` 和 `const` 仍可排除空值。可空类型与同级 `anyOf` 或 `allOf` 组合时会返回 `unknown`。
 - **对象**。支持 `properties`、`required` 和 `additionalProperties`，包括多个必填或可选字段、嵌套对象，以及对额外属性值的约束。字段规则可以用上述类型、空 Schema 或布尔 Schema 表示。对象嵌套最多下探 64 层，存在跨字段依赖的规则会返回 `unknown`。
 - **数组**。支持 `minItems`、`maxItems`、`prefixItems` 和 `items`，也可在数组中使用已支持的对象或数组规则。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`prefixItems` 约束固定位置，其后的元素由 `items` 约束。`contains`、`uniqueItems` 和 `unevaluatedItems` 会返回 `unknown`。
@@ -116,7 +122,7 @@ python tools/verify_example.py _build/js/debug/build/cmd/cli/cli.js
 python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 ```
 
-示例脚本用独立的 JSON Schema 2020-12 校验器穷举 100 个数量，检查修复区间后的结果，并复验嵌套字段、可空备注、组件引用和批量明细的反例。差分脚本使用固定种子生成规则，穷举能够区分这些规则的代表值，核对包含关系并用同一校验器复验工具返回的每个反例。
+示例脚本用独立的 JSON Schema 2020-12 校验器穷举 100 个数量，检查修复区间后的结果，并复验嵌套字段、备注的可空与长度限制、组件引用和批量明细的反例。差分脚本使用固定种子生成规则，穷举能够区分这些规则的代表值，核对包含关系并用同一校验器复验工具返回的每个反例。
 
 ## GitHub REST API 验证
 

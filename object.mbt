@@ -119,10 +119,15 @@ fn object_witness(
     spend_comparison_work(work, name.length() / 16)
     names[name] = ()
   }
+  let mut oversized = None
   for name, _ in names {
     if find_witness(source.property(name), target.property(name), work)
       is Some(value) {
-      return Some(ObjectWitness(source, Some((name, value))))
+      let candidate = ObjectWitness(source, Some((name, value)))
+      if witness_size_floor(candidate) <= output_size_limit.to_int64() {
+        return Some(candidate)
+      }
+      oversized = Some(candidate)
     }
   }
 
@@ -143,5 +148,5 @@ fn object_witness(
     }
     return Some(ObjectWitness(source, Some((name, value))))
   }
-  None
+  oversized
 }

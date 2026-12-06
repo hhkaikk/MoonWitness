@@ -44,9 +44,13 @@ fn print_usage() -> Unit {
       #|  moon run cmd/cli -- schema SOURCE.json TARGET.json
       #|  moon run cmd/cli -- request OLD.json NEW.json PATH METHOD
       #|  moon run cmd/cli -- response OLD.json NEW.json PATH METHOD STATUS
+      #|  moon run cmd/cli -- discover OLD.json NEW.json
       #|  moon run cmd/cli -- batch OLD.json NEW.json CHECKS.json
+      #|  moon run cmd/cli -- demo
       #|
-      #|Results go to stdout as JSON. Exit status: 0 compatible, 1 incompatible, 2 unknown or invalid input.
+      #|Results go to stdout as JSON. Comparison exits with 0 for compatible, 1 for incompatible, or 2 for unknown or invalid input.
+      #|Discovery exits with 0 and a checklist, or 2 on invalid input.
+      #|The demo exits with 0 when both expected outcomes are reproduced, or 2 otherwise.
     ),
   )
 }
@@ -91,6 +95,35 @@ fn single_result(report : @moonwitness.ComparisonReport) -> CommandResult {
 }
 
 ///|
+fn run_demo() -> CommandResult raise InputError {
+  let old = input("examples/orders-old.json")
+  let before = @moonwitness.compare_openapi_detailed(
+    old,
+    input("examples/orders-new.json"),
+    "/orders",
+    "post",
+    Request,
+  )
+  let after = @moonwitness.compare_openapi_detailed(
+    old,
+    input("examples/orders-repaired.json"),
+    "/orders",
+    "post",
+    Request,
+  )
+  let (status, exit_code) = match (before.verdict, after.verdict) {
+    (Incompatible(_), Compatible) => ("passed", 0)
+    _ => ("failed", 2)
+  }
+  let output : Json = {
+    "status": Json::string(status),
+    "beforeRepair": before.to_json(),
+    "afterRepair": after.to_json(),
+  }
+  { output, exit_code, }
+}
+
+///|
 fn main {
   let args = @env.args()
   if args is [_, _, "--help" | "-h"] {
@@ -99,6 +132,8 @@ fn main {
   }
   let result = try {
     match args {
+      [_, _, "demo"] => run_demo()
+      [_, _, "discover", old, next] => run_discover(old, next)
       [_, _, "batch", old, next, checks] => run_batch(old, next, checks)
       _ => single_result(run(args))
     }

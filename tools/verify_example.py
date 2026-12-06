@@ -14,6 +14,7 @@ from referencing.jsonschema import DRAFT202012
 ROOT = Path(__file__).resolve().parents[1]
 OLD = ROOT / "examples" / "orders-old.json"
 NEW = ROOT / "examples" / "orders-new.json"
+REPAIRED = ROOT / "examples" / "orders-repaired.json"
 
 
 def order_schema(document):
@@ -22,7 +23,7 @@ def order_schema(document):
     ]["schema"]
 
 
-def run_cli(entry, args, expected_exit, *, defer_stdout=False):
+def run_cli(entry, args, expected_exit, *, defer_stdout=False, cwd=None):
     launcher = ["node"]
     if defer_stdout:
         # Exercise an asynchronous stdout pipe even on synchronous hosts.
@@ -39,6 +40,7 @@ require(process.argv[1]);
         capture_output=True,
         text=True,
         encoding="utf-8",
+        cwd=cwd,
         timeout=15,
     )
     if result.returncode != expected_exit:
@@ -68,6 +70,12 @@ def check_batch(entry, directory):
     request = {"path": "/orders", "method": "post", "kind": "request"}
     unknown = {**request, "path": "/missing"}
     response = {**request, "kind": "response", "status": "201"}
+    discovered = run_cli(entry, ["discover", *files], 0)
+    assert discovered == [request, response], discovered
+    manifest.write_text(json.dumps(discovered), encoding="utf-8")
+    report = run_cli(entry, command, 1)
+    assert report["summary"] == {"compatible": 1, "incompatible": 1, "unknown": 0}, report
+
     for checks, expected_exit, expected_status, expected_outcomes in (
         ([unknown, request, response], 1, "incompatible", ["unknown", "incompatible", "compatible"]),
         ([response, unknown], 2, "unknown", ["compatible", "unknown"]),
@@ -160,15 +168,20 @@ def main():
     ]
     assert gaps == [51], gaps
 
-    new_schema["properties"]["quantity"]["anyOf"][1]["minimum"] = 51
-    repaired = Draft202012Validator(new_schema)
+    repaired_document = json.loads(REPAIRED.read_text(encoding="utf-8"))
+    repaired_schema = order_schema(repaired_document)
+    Draft202012Validator.check_schema(repaired_schema)
+    repaired = Draft202012Validator(repaired_schema)
     assert all(repaired.is_valid({"quantity": number}) for number in range(1, 101))
-    with tempfile.TemporaryDirectory() as directory:
-        repaired_path = Path(directory) / "orders-repaired.json"
-        repaired_path.write_text(json.dumps(new_document), encoding="utf-8")
-        result = check_request(entry, OLD, repaired_path, 0)
-        assert result == {"status": "compatible"}, result
+    demo = run_cli(entry, ["demo"], 0, cwd=ROOT)
+    assert demo == {
+        "status": "passed",
+        "beforeRepair": result,
+        "afterRepair": {"status": "compatible"},
+    }, demo
+    assert check_request(entry, OLD, REPAIRED, 0) == demo["afterRepair"]
 
+    with tempfile.TemporaryDirectory() as directory:
         invalid_path = Path(directory) / "bad-utf8.json"
         invalid_path.write_bytes(b'{"type":"string","const":"\xff"}')
         deep_path = Path(directory) / "deep.json"
@@ -184,6 +197,7 @@ def main():
             ["schema", str(invalid_path), str(invalid_path)],
             ["schema", str(deep_path), str(deep_path)],
             ["schema"],
+            ["discover", str(OLD), str(invalid_path)],
         ):
             result = run_cli(entry, args, 2)
             assert result["status"] == "unknown", result
@@ -210,7 +224,7 @@ def main():
         "/lines/0/quantity",
         "const",
     )
-    print("Verified six request witnesses and diagnostics, batch outcomes, all 100 quantities, the repair, and malformed input handling.")
+    print("Verified the demo, manifest discovery, batch outcomes, six request witnesses and diagnostics, all 100 quantities, and malformed input.")
 
 
 if __name__ == "__main__":

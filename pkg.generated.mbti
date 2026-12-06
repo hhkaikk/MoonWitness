@@ -18,6 +18,8 @@ pub fn compare_schemas(String, String) -> Verdict
 
 pub fn compare_schemas_detailed(String, String) -> ComparisonReport
 
+pub fn discover_openapi_checks(String, String) -> Result[Array[OpenApiCheck], String]
+
 // Errors
 
 // Types and methods

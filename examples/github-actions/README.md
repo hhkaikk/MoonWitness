@@ -4,6 +4,8 @@
 2. 将 [示例检查清单](moonwitness-checks.json) 放到 `openapi/moonwitness-checks.json`，按需填写你的路径、请求方法和响应状态键。
 3. 将 [示例工作流](openapi-compatibility.yml) 复制到 `.github/workflows/openapi-compatibility.yml`。如果换用其他文件路径，同步修改工作流中的 `OPENAPI_PATH`、`CHECKS_PATH` 和 `pull_request.paths`。
 
+在 MoonWitness 仓库中可用 `moon run cmd/cli -- discover old.json new.json` 生成候选清单，再选出要由 CI 保护的请求和响应。
+
 工作流从 PR 的 `base.sha` 读取旧规范，从 GitHub 生成的测试合并提交读取新规范和检查清单。它使用只读仓库权限、带版本的 MoonWitness 和固定版本的 MoonBit。有意调整检查清单时，请和 API 变更一起审查。 [GitHub 的 `pull_request` 事件说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
 `MOONWITNESS_REVISION` 默认使用 `refs/tags/v0.1.0`。也可以把它替换为 MoonWitness 仓库中可下载的 40 位提交 SHA，该提交需要包含批量 CLI 和 `tools/github_actions_summary.mjs`。

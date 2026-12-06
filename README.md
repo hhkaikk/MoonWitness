@@ -2,25 +2,31 @@
 
 MoonWitness 是一个用 MoonBit 实现的 JSON Schema 包含关系求解库。第一个应用是检查 OpenAPI 3.1 请求体和响应体的兼容性，并在发现不兼容变更时，生成可用独立校验器复验的 JSON 反例。
 
-## 要解决的问题
+## 快速复现
 
-假设旧版下单接口接受 1 到 100 件商品。新版把合法数量分成 1–50 和 52–100 两段。`{"quantity":51}` 就是一个反例：旧版接受，新版拒绝。若第二段从 51 开始，新旧范围相同。
-
-## 运行示例
-
-需要 MoonBit 工具链和 Node.js。在仓库根目录运行：
+准备好 MoonBit 工具链和 Node.js 后，在仓库根目录运行以下命令。
 
 ```sh
-moon run cmd/cli -- request examples/orders-old.json examples/orders-new.json /orders post
+moon run cmd/cli -- demo
 ```
+
+旧版下单接口接受 1 到 100 件商品。新版范围分成 1–50 和 52–100，漏掉了 51。演示先定位到 `/quantity`，再用补回 51 的规范复跑。
 
 ```json
 {
-  "status": "incompatible",
-  "witness": {"quantity": 51},
-  "diagnostic": {"instancePath": "/quantity", "keyword": "anyOf"}
+  "status": "passed",
+  "beforeRepair": {
+    "status": "incompatible",
+    "witness": {"quantity": 51},
+    "diagnostic": {"instancePath": "/quantity", "keyword": "anyOf"}
+  },
+  "afterRepair": {"status": "compatible"}
 }
 ```
+
+当两次比较都符合预期时，演示返回退出码 `0`。 [旧版规范](examples/orders-old.json) · [漏掉 51 的规范](examples/orders-new.json) · [修正后的规范](examples/orders-repaired.json)
+
+## 运行示例
 
 多字段示例中，新版删除了自提选项。检查结果会给出完整的旧请求，包含必须填写的 `sku` 和 `quantity`，以及触发不兼容的 `shipping.method`。
 
@@ -101,6 +107,16 @@ moon run cmd/cli -- request examples/orders-batch-old.json examples/orders-batch
 ]
 ```
 
+已有两份 OpenAPI 3.1 JSON 规范时，可以先生成候选清单。
+
+```sh
+moon run cmd/cli -- discover old.json new.json > checks.json
+```
+
+在 Windows PowerShell 5.1 中，可用 `moon run cmd/cli -- discover old.json new.json | Out-File -Encoding utf8 checks.json` 保存清单。
+
+`discover` 列出两版共有、且两边都能取得 `application/json` Schema 的请求与响应。响应按两版共有的状态键匹配，请求体和响应体的组件引用需能在同文档解析。筛选后保留至少一项再交给 `batch`。Schema 引用的解析和兼容性判定由批量检查完成。
+
 ```sh
 moon run cmd/cli -- batch old.json new.json checks.json
 ```
@@ -137,7 +153,7 @@ fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.Comp
 }
 ```
 
-核心库也可以脱离 OpenAPI 使用。`compare_schemas_detailed(source, target)` 接收两份 JSON Schema，返回判定与可选的拒绝诊断。`compare_schemas`、`compare_openapi` 和 `compare_openapi_batch` 返回 `Verdict`。
+用仓库源码开发时，可以调用 `discover_openapi_checks(old_spec, new_spec)` 获取候选检查项，筛选后交给批量 API。核心库也可以脱离 OpenAPI 使用。`compare_schemas_detailed(source, target)` 接收两份 JSON Schema，返回判定与可选的拒绝诊断。`compare_schemas`、`compare_openapi` 和 `compare_openapi_batch` 返回 `Verdict`。
 
 ## 当前支持范围
 
@@ -160,7 +176,7 @@ python tools/verify_example.py _build/js/debug/build/cmd/cli/cli.js
 python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 ```
 
-示例脚本用独立的 JSON Schema 2020-12 校验器穷举 100 个数量，检查修复区间后的结果，并复验嵌套字段、备注的可空与长度限制、组件引用和批量明细的反例。差分脚本使用固定种子生成规则，穷举能够区分这些规则的代表值，核对包含关系并用同一校验器复验工具返回的每个反例。
+示例脚本用独立的 JSON Schema 2020-12 校验器穷举 100 个数量，复验一键演示的修复结果，以及嵌套字段、可空备注、字符串长度、组件引用和批量明细的反例。差分脚本用固定种子生成规则，穷举能区分这些规则的代表值，并用同一校验器复验每个反例。
 
 ## GitHub REST API 验证
 
@@ -178,7 +194,7 @@ python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 moon run cmd/cli -- batch github-2022-11-28.json github-2026-03-10.json examples/github-rest-checks.json
 ```
 
-仓库、组织、issue、PR、release 和工作流的 [10 项扩展检查](examples/github-rest-expanded-checks.json) 复用同两份规范。当前结果是 6 项兼容、3 项不兼容、1 项无法判定。仓库详情、PR 列表和组织详情各生成一份响应反例，三份反例均能通过新版校验，并被旧版拒绝。issue 列表的应用所有者字段包含由两个对象组成的 `oneOf`，因此返回 `unknown`。
+`discover` 从同两份规范生成了 3603 项候选，包含仓库内两个 GitHub REST 验证清单的所有检查。仓库、组织、issue、PR、release 和工作流的 [10 项扩展检查](examples/github-rest-expanded-checks.json) 有 6 项兼容、3 项不兼容、1 项无法判定。仓库详情、PR 列表和组织详情各生成一份响应反例，三份反例均能通过新版校验，并被旧版拒绝。issue 列表的应用所有者字段包含由两个对象组成的 `oneOf`，因此返回 `unknown`。
 
 ```sh
 python tools/verify_public_examples.py _build/js/debug/build/cmd/cli/cli.js github-2022-11-28.json github-2026-03-10.json

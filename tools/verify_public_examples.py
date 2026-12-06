@@ -36,6 +36,10 @@ def matches_diagnostic(error, diagnostic):
     return "missingProperty" not in diagnostic
 
 
+def selector(check):
+    return check["path"], check["method"], check["kind"], check.get("status")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
@@ -51,10 +55,19 @@ def main():
     new = registry(uri, args.new_spec)
     command = ["batch", str(args.old_spec), str(args.new_spec)]
     simple = ROOT / "examples" / "github-rest-checks.json"
+    expanded = ROOT / "examples" / "github-rest-expanded-checks.json"
+    discovered = run_cli(entry, ["discover", *command[1:]], 0)
+    selectors = {selector(check) for check in discovered}
+    assert len(selectors) == len(discovered), "duplicate discovered checks"
+    for manifest in (simple, expanded):
+        expected_checks = json.loads(manifest.read_text(encoding="utf-8"))
+        missing = {selector(check) for check in expected_checks} - selectors
+        assert not missing, (manifest, missing)
+    print(f"Discovered {len(selectors)} distinct GitHub REST checks, including both verification manifests.")
+
     report = run_cli(entry, [*command, str(simple)], 0)
     assert report["summary"] == {"compatible": 3, "incompatible": 0, "unknown": 0}
 
-    expanded = ROOT / "examples" / "github-rest-expanded-checks.json"
     expected = (
         "incompatible", "unknown", "incompatible", "compatible", "incompatible",
         "compatible", "compatible", "compatible", "compatible", "compatible",

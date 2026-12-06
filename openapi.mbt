@@ -157,20 +157,17 @@ fn is_openapi_31(version : String) -> Bool {
 }
 
 ///|
+let openapi_methods : ReadOnlyArray[String] = [
+  "delete", "get", "head", "options", "patch", "post", "put", "trace",
+]
+
+///|
 fn validate_openapi_check(check : OpenApiCheck) -> Unit raise SchemaIssue {
   if !check.path.has_prefix("/") {
     raise Unsupported("expected an OpenAPI path starting with /")
   }
-  match check.http_method {
-    "get"
-    | "put"
-    | "post"
-    | "delete"
-    | "options"
-    | "head"
-    | "patch"
-    | "trace" => ()
-    _ => raise Unsupported("expected a supported lowercase OpenAPI method")
+  if !openapi_methods.contains(check.http_method) {
+    raise Unsupported("expected a supported lowercase OpenAPI method")
   }
   if check.payload is Response(status) && !is_response_status(status) {
     raise Unsupported(
@@ -222,6 +219,30 @@ fn prepare_openapi(document : String, label : String) -> PreparedOpenApi {
 }
 
 ///|
+fn extract_json_payload_schema(
+  root : Json,
+  operation : Json,
+  payload : Payload,
+) -> Json raise SchemaIssue {
+  let body = match payload {
+    Request =>
+      resolve_component(
+        root,
+        openapi_member(operation, "requestBody"),
+        "requestBodies",
+      )
+    Response(code) =>
+      resolve_component(
+        root,
+        openapi_member(openapi_member(operation, "responses"), code),
+        "responses",
+      )
+  }
+  let content = openapi_member(body, "content")
+  openapi_member(openapi_member(content, "application/json"), "schema")
+}
+
+///|
 fn extract_payload(
   document : PreparedOpenApi,
   check : OpenApiCheck,
@@ -234,26 +255,10 @@ fn extract_payload(
   try {
     let path_item = openapi_member(openapi_member(root, "paths"), check.path)
     let operation = openapi_member(path_item, check.http_method)
-    let body = match check.payload {
-      Request =>
-        resolve_component(
-          root,
-          openapi_member(operation, "requestBody"),
-          "requestBodies",
-        )
-      Response(code) =>
-        resolve_component(
-          root,
-          openapi_member(openapi_member(operation, "responses"), code),
-          "responses",
-        )
-    }
-    let content = openapi_member(body, "content")
-    let schema = openapi_member(
-      openapi_member(content, "application/json"),
-      "schema",
+    resolve_payload_schema(
+      root,
+      extract_json_payload_schema(root, operation, check.payload),
     )
-    resolve_payload_schema(root, schema)
   } catch {
     Unsupported(reason) => raise Unsupported("\{label}: \{reason}")
   }

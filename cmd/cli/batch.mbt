@@ -46,14 +46,10 @@ fn parse_checks(
 }
 
 ///|
-fn check_result(
-  check : @moonwitness.OpenApiCheck,
-  report : @moonwitness.ComparisonReport,
-) -> Json {
+fn check_fields(check : @moonwitness.OpenApiCheck) -> Map[String, Json] {
   let result : Map[String, Json] = {
     "path": Json::string(check.path),
     "method": Json::string(check.http_method),
-    "verdict": report.to_json(),
   }
   match check.payload {
     Request => result["kind"] = Json::string("request")
@@ -62,7 +58,32 @@ fn check_result(
       result["status"] = Json::string(status)
     }
   }
+  result
+}
+
+///|
+fn check_result(
+  check : @moonwitness.OpenApiCheck,
+  report : @moonwitness.ComparisonReport,
+) -> Json {
+  let result = check_fields(check)
+  result["verdict"] = report.to_json()
   Json::object(result)
+}
+
+///|
+fn run_discover(old : String, next : String) -> CommandResult raise InputError {
+  match @moonwitness.discover_openapi_checks(input(old), input(next)) {
+    Ok(checks) =>
+      {
+        output: Json::array(
+          checks.map(check => Json::object(check_fields(check))),
+        ),
+        exit_code: 0,
+      }
+    Err(reason) =>
+      single_result({ verdict: Unknown(reason), diagnostic: None, })
+  }
 }
 
 ///|

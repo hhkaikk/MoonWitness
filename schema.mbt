@@ -31,7 +31,9 @@ fn parse_document(text : String, label : String) -> Json raise SchemaIssue {
 ///|
 fn check_annotation(key : String, value : Json) -> Unit raise SchemaIssue {
   match (key, value) {
-    ("title" | "description" | "$comment", String(_)) => ()
+    // Both supported dialects use the format-annotation vocabulary.
+    ("title" | "description" | "$comment" | "format", String(_)) => ()
+    ("examples", Array(_)) => ()
     ("$schema", String("https://json-schema.org/draft/2020-12/schema")) => ()
     ("$schema", String("https://spec.openapis.org/oas/3.1/dialect/base")) => ()
     _ => raise Unsupported("unsupported schema keyword or value: \{key}")

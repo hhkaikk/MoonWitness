@@ -106,7 +106,8 @@ fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.Verd
 ## 当前支持范围
 
 - **整数**。支持有界和无界区间、开闭边界、`enum`、`const`、`anyOf` 和 `allOf`。数字常量接受绝对值不超过 9007199254740991 的十进制整数写法。组合规则最多下探 64 层，区间处理超过求解预算时会返回 `unknown`。
-- **字符串、布尔值和空值**。支持通过 `enum` 或 `const` 限定取值。字符串支持 `minLength` 和 `maxLength`，按 Unicode 码点计数。`😀` 算一个码点，由 `e` 和组合重音组成的 `é` 算两个码点。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`pattern` 和 `format` 会返回 `unknown`。
+- **字符串、布尔值和空值**。支持通过 `enum` 或 `const` 限定取值。字符串支持 `minLength` 和 `maxLength`，按 Unicode 码点计数。`😀` 算一个码点，由 `e` 和组合重音组成的 `é` 算两个码点。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`pattern` 会返回 `unknown`。
+- **注解**。按 JSON Schema 2020-12 和 OpenAPI 3.1 默认方言的结构校验语义，`format` 和 `examples` 作为注解处理。应用额外启用的日期、邮箱等格式校验需要单独测试。声明自定义 Schema 方言时返回 `unknown`。 [JSON Schema 规范](https://json-schema.org/draft/2020-12/json-schema-validation#name-format-annotation-vocabular)
 - **可空类型**。`type` 数组支持只列 `null`，或一个非空类型和可选的 `null`。对可空标量，同级 `enum` 和 `const` 仍可排除空值。可空类型与同级 `anyOf` 或 `allOf` 组合时会返回 `unknown`。
 - **对象**。支持 `properties`、`required` 和 `additionalProperties`，包括多个必填或可选字段、嵌套对象，以及对额外属性值的约束。字段规则可以用上述类型、空 Schema 或布尔 Schema 表示。对象嵌套最多下探 64 层，存在跨字段依赖的规则会返回 `unknown`。
 - **数组**。支持 `minItems`、`maxItems`、`prefixItems` 和 `items`，也可在数组中使用已支持的对象或数组规则。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`prefixItems` 约束固定位置，其后的元素由 `items` 约束。`contains`、`uniqueItems` 和 `unevaluatedItems` 会返回 `unknown`。
@@ -132,9 +133,9 @@ python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 | --- | --- |
 | `/emojis` | 兼容 |
 | `/repos/{owner}/{repo}/topics` | 兼容 |
-| `/versions` | 无法判定，Schema 使用了尚未处理的 `format` |
+| `/versions` | 兼容，日期格式和示例是注解 |
 
-将两份规范保存为命令中的文件，运行仓库里的检查清单即可一次复跑这三个响应。预期汇总为 2 项兼容、1 项无法判定，退出码为 `2`。
+将两份规范保存为命令中的文件，运行仓库里的检查清单即可一次复跑这三个响应。预期汇总为 3 项兼容，退出码为 `0`。
 
 ```sh
 moon run cmd/cli -- batch github-2022-11-28.json github-2026-03-10.json examples/github-rest-checks.json

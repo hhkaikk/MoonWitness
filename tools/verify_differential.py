@@ -316,6 +316,14 @@ def string_length_scenarios():
         yield target, source, instances
 
 
+def annotation_scenarios():
+    old = {"type": "string", "format": "date", "examples": ["2021-01-01"], "maxLength": 10}
+    new = {**old, "format": "date-time", "examples": ["2026-03-10T00:00:00Z"]}
+    instances = tuple("a" * length for length in range(12))
+    yield old, new, instances
+    yield old, {**new, "maxLength": 9}, instances
+
+
 def check_case(entry, paths, source_schema, target_schema, instances):
     source, target = map(Draft202012Validator, (source_schema, target_schema))
     Draft202012Validator.check_schema(source_schema)
@@ -358,6 +366,7 @@ def main():
         primitive_type_scenarios(),
         array_scenarios(),
         string_length_scenarios(),
+        annotation_scenarios(),
     )
     with tempfile.TemporaryDirectory() as directory:
         paths = tuple(Path(directory) / name for name in ("source.json", "target.json"))

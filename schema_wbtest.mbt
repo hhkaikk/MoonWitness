@@ -41,3 +41,47 @@ test "applies parent bounds to each branch and discards empty branches" {
     _ => fail("expected inclusion through the inherited bounds")
   }
 }
+
+///|
+test "format and examples in array items do not change containment" {
+  let old =
+    #|{"type":"array","items":{"type":"string","format":"date","examples":["2021-01-01",{"$ref":"example data"}]}}
+  let next =
+    #|{"type":"array","items":{"type":"string","format":"date-time","examples":["2026-03-10T00:00:00Z"]}}
+  for (source, target) in [(old, next), (next, old)] {
+    assert_eq(
+      compare_schemas(source, target).to_json(),
+      ({ "status": "compatible" } : Json),
+    )
+  }
+}
+
+///|
+test "format annotations preserve a witness for a length change" {
+  let old =
+    #|{"type":"string","format":"date","examples":["2021-01-01"],"maxLength":10}
+  let next =
+    #|{"type":"string","format":"date","examples":["2026-03-10"],"maxLength":9}
+  assert_eq(
+    compare_schemas(old, next).to_json(),
+    ({ "status": "incompatible", "witness": "aaaaaaaaaa" } : Json),
+  )
+}
+
+///|
+test "declines malformed annotations and an unsupported format-assertion dialect" {
+  for
+    (schema, keyword) in [
+      ("{\"type\":\"string\",\"format\":true}", "format"),
+      ("{\"type\":\"string\",\"examples\":\"sample\"}", "examples"),
+      (
+        "{\"$schema\":\"https://example.com/assert-format\",\"type\":\"string\",\"format\":\"date\"}",
+        "$schema",
+      ),
+    ] {
+    match compare_schemas(schema, "true") {
+      Unknown(reason) => assert_true(reason.contains(keyword))
+      _ => fail("expected unknown for \{keyword}")
+    }
+  }
+}

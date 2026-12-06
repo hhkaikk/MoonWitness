@@ -1,4 +1,4 @@
-"""Verify the request example with a separate Draft 2020-12 validator."""
+"""Verify shipped examples with an independent Draft 2020-12 validator."""
 
 import json
 from pathlib import Path
@@ -137,6 +137,47 @@ def check_order_witness(entry, case, expected, instance_path, keyword):
     assert check_request(entry, new_path, old_path, 0) == {"status": "compatible"}
 
 
+def check_sdk_response(entry):
+    operation = "/orders/{id}"
+    old_path = ROOT / "examples" / "orders-sdk-old.json"
+    new_path = ROOT / "examples" / "orders-sdk-new.json"
+    validators = []
+    for path in (old_path, new_path):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        response = document["paths"][operation]["get"]["responses"]["200"]
+        schema = response["content"]["application/json"]["schema"]
+        Draft202012Validator.check_schema(schema)
+        validators.append(Draft202012Validator(schema))
+    old, new = validators
+
+    result = run_cli(entry, ["response", str(old_path), str(new_path), operation, "get", "200"], 1)
+    assert result == {
+        "status": "incompatible",
+        "witness": {"status": "pending"},
+        "diagnostic": {"instancePath": "/status", "keyword": "enum"},
+    }, result
+    assert new.is_valid(result["witness"])
+    assert not old.is_valid(result["witness"])
+    reverse = run_cli(entry, ["response", str(new_path), str(old_path), operation, "get", "200"], 0)
+    assert reverse == {"status": "compatible"}, reverse
+
+
+def check_config_rewrite(entry):
+    old_path = ROOT / "examples" / "config-range-old.json"
+    new_path = ROOT / "examples" / "config-range-new.json"
+    expected = set(range(1, 101))
+    for path in (old_path, new_path):
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        Draft202012Validator.check_schema(schema)
+        validator = Draft202012Validator(schema)
+        actual = {number for number in range(102) if validator.is_valid(number)}
+        assert actual == expected, (path, actual)
+        assert not validator.is_valid(50.5)
+    for source, target in ((old_path, new_path), (new_path, old_path)):
+        result = run_cli(entry, ["schema", str(source), str(target)], 0)
+        assert result == {"status": "compatible"}, result
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python tools/verify_example.py PATH_TO_CLI")
@@ -180,6 +221,8 @@ def main():
         "afterRepair": {"status": "compatible"},
     }, demo
     assert check_request(entry, OLD, REPAIRED, 0) == demo["afterRepair"]
+    check_sdk_response(entry)
+    check_config_rewrite(entry)
 
     with tempfile.TemporaryDirectory() as directory:
         invalid_path = Path(directory) / "bad-utf8.json"
@@ -224,7 +267,10 @@ def main():
         "/lines/0/quantity",
         "const",
     )
-    print("Verified the demo, manifest discovery, batch outcomes, six request witnesses and diagnostics, all 100 quantities, and malformed input.")
+    print(
+        "Verified all three proposal scenarios, manifest discovery, batch outcomes, "
+        "six request witnesses and diagnostics, and malformed input."
+    )
 
 
 if __name__ == "__main__":

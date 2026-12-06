@@ -4,7 +4,9 @@ MoonWitness 是一个用 MoonBit 实现的 JSON Schema 包含关系求解库。�
 
 ## 快速复现
 
-准备好 MoonBit 工具链和 Node.js 后，在仓库根目录运行以下命令。
+准备好 MoonBit 工具链和 Node.js 后，在仓库根目录复跑申报书中的三个场景。
+
+### 后端发版前检查旧请求
 
 ```sh
 moon run cmd/cli -- demo
@@ -25,6 +27,35 @@ moon run cmd/cli -- demo
 ```
 
 当两次比较都符合预期时，演示返回退出码 `0`。 [旧版规范](examples/orders-old.json) · [漏掉 51 的规范](examples/orders-new.json) · [修正后的规范](examples/orders-repaired.json)
+
+### 维护 SDK 时检查新响应
+
+新版服务端新增 `pending` 状态。响应检查会用旧版规则校验新版可能返回的数据。
+
+```sh
+moon run cmd/cli -- response examples/orders-sdk-old.json examples/orders-sdk-new.json '/orders/{id}' get 200
+```
+
+```json
+{
+  "status": "incompatible",
+  "witness": {"status": "pending"},
+  "diagnostic": {"instancePath": "/status", "keyword": "enum"}
+}
+```
+
+返回退出码 `1`，表示 `pending` 超出了旧版 SDK 的响应校验规则允许的取值。 [旧版响应规范](examples/orders-sdk-old.json) · [新版响应规范](examples/orders-sdk-new.json)
+
+### 核对配置规则改写前后的取值
+
+旧规则允许整数 1 到 100。新规则把同一范围拆成 1–50 和 51–100。用下面两条命令检查改写前后的规则能否接受彼此允许的值。
+
+```sh
+moon run cmd/cli -- schema examples/config-range-old.json examples/config-range-new.json
+moon run cmd/cli -- schema examples/config-range-new.json examples/config-range-old.json
+```
+
+两次均返回 `{"status":"compatible"}`，退出码为 `0`，说明改写前后接受的值相同。 [旧配置规则](examples/config-range-old.json) · [新配置规则](examples/config-range-new.json)
 
 ## 运行示例
 
@@ -176,7 +207,7 @@ python tools/verify_example.py _build/js/debug/build/cmd/cli/cli.js
 python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 ```
 
-示例脚本用独立的 JSON Schema 2020-12 校验器穷举 100 个数量，复验一键演示的修复结果，以及嵌套字段、可空备注、字符串长度、组件引用和批量明细的反例。差分脚本用固定种子生成规则，穷举能区分这些规则的代表值，并用同一校验器复验每个反例。
+示例脚本用独立的 JSON Schema 2020-12 校验器复验三个申报场景。它会穷举订单数量、验证新旧响应对 `pending` 的处理，并核对拆分前后的配置规则。它也复验嵌套字段、可空备注、字符串长度、组件引用和批量明细的反例。差分脚本用固定种子生成规则，穷举能区分这些规则的代表值，并用同一校验器复验每个反例。
 
 ## GitHub REST API 验证
 

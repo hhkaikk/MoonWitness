@@ -147,6 +147,66 @@ test "resolves local reference branches before applying a type intersection" {
 }
 
 ///|
+test "compares object allOf with separate properties in each branch" {
+  let old =
+    #|{"allOf":[{"type":"object","required":["id"],"properties":{"id":{"type":"integer","const":1}}},{"type":"object","required":["status"],"properties":{"status":{"type":"string","enum":["paid","pending"]}}}]}
+  let next =
+    #|{"allOf":[{"type":"object","required":["id"],"properties":{"id":{"type":"integer","const":1}}},{"type":"object","required":["status"],"properties":{"status":{"type":"string","const":"paid"}}}]}
+  assert_eq(
+    compare_schemas_detailed(old, next).to_json(),
+    (
+      {
+        "status": "incompatible",
+        "witness": { "id": 1, "status": "pending" },
+        "diagnostic": { "instancePath": "/status", "keyword": "const" },
+      } : Json),
+  )
+  assert_eq(
+    compare_schemas(next, old).to_json(),
+    ({ "status": "compatible" } : Json),
+  )
+}
+
+///|
+test "object allOf applies the strongest property count bounds" {
+  let combined =
+    #|{"allOf":[{"type":"object","minProperties":1,"maxProperties":3},{"type":"object","minProperties":2,"maxProperties":2,"additionalProperties":true}]}
+  let flat = "{\"type\":\"object\",\"minProperties\":2,\"maxProperties\":2}"
+  for (source, target) in [(combined, flat), (flat, combined)] {
+    assert_eq(
+      compare_schemas(source, target).to_json(),
+      ({ "status": "compatible" } : Json),
+    )
+  }
+}
+
+///|
+test "object allOf is empty when its combined required fields exceed the maximum" {
+  let schema =
+    #|{"allOf":[{"type":"object","required":["a"],"maxProperties":1},{"type":"object","required":["b"]}]}
+  assert_eq(
+    compare_schemas(schema, "false").to_json(),
+    ({ "status": "compatible" } : Json),
+  )
+}
+
+///|
+test "declines object allOf with repeated property rules or limited extras" {
+  let overlap =
+    #|{"allOf":[{"type":"object","properties":{"id":{"type":"integer"}}},{"type":"object","properties":{"id":{"type":"integer","minimum":2}}}]}
+  let closed =
+    #|{"allOf":[{"type":"object","additionalProperties":false},{"type":"object","required":["extra"]}]}
+  let constrained =
+    #|{"allOf":[{"type":"object","additionalProperties":{"type":"string"}},{"type":"object"}]}
+  for schema in [overlap, closed, constrained] {
+    match compare_schemas(schema, "true") {
+      Unknown(_) => ()
+      _ => fail("expected unknown for \{schema}")
+    }
+  }
+}
+
+///|
 test "declines overlapping non-null alternatives and constraining siblings" {
   for
     schema in [

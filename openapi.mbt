@@ -102,16 +102,7 @@ fn component_name(
 }
 
 ///|
-fn reference_name(
-  fields : Map[String, Json],
-  reference : Json,
-  group : String,
-) -> String raise SchemaIssue {
-  if fields.length() != 1 {
-    raise Unsupported(
-      "OpenAPI references with sibling keywords are unsupported",
-    )
-  }
+fn reference_name(reference : Json, group : String) -> String raise SchemaIssue {
   match reference {
     String(reference) => component_name(reference, group)
     _ => raise Unsupported("OpenAPI $ref must be a string")
@@ -137,7 +128,12 @@ fn resolve_component(
   let mut current = value
   let seen : Map[String, Unit] = Map([])
   while current is Object(fields) && fields.get("$ref") is Some(reference) {
-    let name = reference_name(fields, reference, group)
+    if fields.length() != 1 {
+      raise Unsupported(
+        "OpenAPI references with sibling keywords are unsupported",
+      )
+    }
+    let name = reference_name(reference, group)
     if seen.contains(name) {
       raise Unsupported("cyclic OpenAPI reference: \{group}/\{name}")
     }

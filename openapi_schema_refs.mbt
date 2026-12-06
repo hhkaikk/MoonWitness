@@ -69,7 +69,14 @@ fn SchemaResolution::resolve(
     if reference is String(raw) {
       self.spend_text(raw)
     }
-    let name = reference_name(fields, reference, "schemas")
+    for key, value in fields {
+      if key != "$ref" && !is_schema_annotation(key, value) {
+        raise Unsupported(
+          "OpenAPI schema reference has an unsupported sibling: \{key}",
+        )
+      }
+    }
+    let name = reference_name(reference, "schemas")
     if self.active.contains(name) {
       raise Unsupported("cyclic OpenAPI schema reference: \{name}")
     }

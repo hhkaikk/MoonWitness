@@ -23,7 +23,7 @@ def order_schema(document):
     ]["schema"]
 
 
-def run_cli(entry, args, expected_exit, *, defer_stdout=False, cwd=None):
+def run_cli(entry, args, expected_exit, *, defer_stdout=False, cwd=None, timeout=15):
     launcher = ["node"]
     if defer_stdout:
         # Exercise an asynchronous stdout pipe even on synchronous hosts.
@@ -41,9 +41,10 @@ require(process.argv[1]);
         text=True,
         encoding="utf-8",
         cwd=cwd,
-        timeout=15,
+        timeout=timeout,
     )
-    if result.returncode != expected_exit:
+    expected_codes = (expected_exit,) if isinstance(expected_exit, int) else expected_exit
+    if result.returncode not in expected_codes:
         raise AssertionError((result.returncode, result.stdout, result.stderr))
     return json.loads(result.stdout)
 
@@ -178,6 +179,53 @@ def check_config_rewrite(entry):
         assert result == {"status": "compatible"}, result
 
 
+def check_coverage_report(entry, directory):
+    old_path = Path(directory) / "coverage-old.json"
+    new_path = Path(directory) / "coverage-new.json"
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["value"],
+        "properties": {"value": {"$ref": "#%2Fcomponents%2Fschemas%2FField"}},
+    }
+    values = {"type": "integer", "enum": [1, 2]}
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "Coverage example", "version": "1.0.0"},
+        "paths": {
+            "/test": {
+                "post": {
+                    "requestBody": {"$ref": "#%2Fcomponents%2FrequestBodies%2FPayload"},
+                    "responses": {"200": {"description": "Accepted"}},
+                },
+            },
+        },
+        "components": {
+            "requestBodies": {"Payload": {"content": {"application/json": {"schema": schema}}}},
+            "schemas": {
+                "Field": {"$ref": "#%2Fcomponents%2Fschemas%2FChoices"},
+                "Choices": values,
+            },
+        },
+    }
+    old_path.write_text(json.dumps(document), encoding="utf-8")
+    values["enum"] = [1]
+    new_path.write_text(json.dumps(document), encoding="utf-8")
+    command = [
+        sys.executable, str(ROOT / "tools" / "measure_openapi_coverage.py"), str(entry),
+        str(old_path), str(new_path),
+    ]
+    report = json.loads(subprocess.check_output(command, timeout=15))
+    assert (
+        report["candidates"], report["incompatible"], report["verifiedWitnesses"]
+    ) == (1, 1, 1), report
+
+    document["paths"] = {}
+    new_path.write_text(json.dumps(document), encoding="utf-8")
+    report = json.loads(subprocess.check_output(command, timeout=15))
+    assert (report["candidates"], report["decidable"], report["decidablePercent"]) == (0, 0, None), report
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python tools/verify_example.py PATH_TO_CLI")
@@ -246,6 +294,7 @@ def main():
             assert result["status"] == "unknown", result
 
         check_batch(entry, directory)
+        check_coverage_report(entry, directory)
 
     check_order_witness(
         entry, "shipping", {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}},
@@ -269,7 +318,7 @@ def main():
     )
     print(
         "Verified all three proposal scenarios, manifest discovery, batch outcomes, "
-        "six request witnesses and diagnostics, and malformed input."
+        "six request witnesses and diagnostics, coverage reporting, and malformed input."
     )
 
 

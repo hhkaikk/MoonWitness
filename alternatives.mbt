@@ -179,21 +179,21 @@ fn compile_branch_composition(
   }
   let branches = nonempty_array(branches, keyword)
   if keyword == "allOf" {
-    guard branches is [branch] else {
-      raise Unsupported("non-integer allOf supports a single branch")
+    let combined = match branches {
+      [branch] => compile_shape(branch, depth + 1, work)
+      _ =>
+        {
+          non_null: Record(compile_object_all_of(branches, depth, work)),
+          accepts_null: false,
+        }
     }
-    return filter_branch_types(
-      compile_shape(branch, depth + 1, work),
-      allowed,
-      depth,
-      work,
-    )
+    return filter_branch_types(combined, allowed, depth, work)
   }
   let exclusive = keyword == "oneOf"
   let mut null_matches = 0
   let mut universal = 0
   let groups : Map[String, Array[NonNullDomain]] = Map([])
-  spend_integer_work(work, branches.length())
+  spend_schema_work(work, branches.length())
   for branch in branches {
     let shape = filter_branch_types(
       compile_shape(branch, depth + 1, work),

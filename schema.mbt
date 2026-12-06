@@ -52,14 +52,30 @@ fn parse_document(text : String, label : String) -> Json raise SchemaIssue {
 }
 
 ///|
-fn check_annotation(key : String, value : Json) -> Unit raise SchemaIssue {
+fn is_schema_annotation(key : String, value : Json) -> Bool {
   match (key, value) {
     // Both supported dialects use the format-annotation vocabulary.
-    ("title" | "description" | "$comment" | "format", String(_)) => ()
-    ("examples", Array(_)) => ()
-    ("default", _) | ("deprecated" | "nullable", True | False) => ()
+    (
+      "title"
+      | "description"
+      | "$comment"
+      | "format"
+      | "contentEncoding"
+      | "contentMediaType",
+      String(_),
+    ) => true
+    ("examples", Array(_)) | ("example" | "default", _) => true
+    ("deprecated" | "nullable" | "readOnly" | "writeOnly", True | False) => true
+    _ => false
+  }
+}
+
+///|
+fn check_annotation(key : String, value : Json) -> Unit raise SchemaIssue {
+  match (key, value) {
     ("$schema", String("https://json-schema.org/draft/2020-12/schema")) => ()
     ("$schema", String("https://spec.openapis.org/oas/3.1/dialect/base")) => ()
+    _ if is_schema_annotation(key, value) => ()
     _ => raise Unsupported("unsupported schema keyword or value: \{key}")
   }
 }
@@ -191,12 +207,13 @@ fn literal_candidates(
 let integer_work_limit : Int32 = 131072
 
 ///|
-fn spend_integer_work(
+fn spend_schema_work(
   work : Ref[Int32],
   units : Int32,
+  reason~ : String = "integer solver work limit exceeded",
 ) -> Unit raise SchemaIssue {
   if units > work.val {
-    raise Unsupported("integer solver work limit exceeded")
+    raise Unsupported(reason)
   }
   work.val -= units
 }
@@ -207,8 +224,8 @@ fn intersect_integer_intervals(
   right : Array[Interval],
   work : Ref[Int32],
 ) -> Array[Interval] raise SchemaIssue {
-  spend_integer_work(work, left.length())
-  spend_integer_work(work, right.length())
+  spend_schema_work(work, left.length())
+  spend_schema_work(work, right.length())
   intersect_intervals(left, right)
 }
 
@@ -221,7 +238,7 @@ fn integer_intervals(
   let upper = constraints.upper.unwrap_or(integer_literal_limit + 1L)
   match constraints.values {
     Some(members) => {
-      spend_integer_work(constraints.work, members.length())
+      spend_schema_work(constraints.work, members.length())
       members.filter(interval => {
         lower <= interval.lower && interval.upper <= upper
       })
@@ -237,7 +254,7 @@ fn compile_integer_branch(
   constraints : IntegerConstraints,
   depth : Int32,
 ) -> Array[Interval] raise SchemaIssue {
-  spend_integer_work(constraints.work, 1)
+  spend_schema_work(constraints.work, 1)
   match value {
     False => []
     True => integer_intervals(constraints)
@@ -261,7 +278,7 @@ fn restrict_integer_values(
   keyword : String,
   work : Ref[Int32],
 ) -> Array[Interval] raise SchemaIssue {
-  spend_integer_work(work, items.length())
+  spend_schema_work(work, items.length())
   let singletons = []
   for item in items {
     if item is Number(_, repr=_) {
@@ -320,7 +337,7 @@ fn compile_integer(
       let intervals = []
       for item in items {
         let branch = compile_integer_branch(item, constraints, depth + 1)
-        spend_integer_work(work, branch.length())
+        spend_schema_work(work, branch.length())
         for interval in branch {
           intervals.push(interval)
         }

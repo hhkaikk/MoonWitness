@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 from jsonschema import Draft202012Validator
 from referencing import Registry
@@ -13,17 +14,53 @@ from verify_example import ROOT, run_cli
 
 def registry(uri, path):
     document = json.loads(path.read_text(encoding="utf-8"))
+    components = document.get("components", {})
+    if isinstance(components, dict) and isinstance(components.get("schemas"), dict):
+        for schema in components["schemas"].values():
+            normalize_schema_pointers(schema)
     return Registry().with_resource(uri, DRAFT202012.create_resource(document))
 
 
-def payload_pointer(check):
+def normalize_pointer(reference):
+    # referencing distinguishes anchors from pointers before decoding the fragment.
+    if reference.startswith(("#%2f", "#%2F")):
+        return "#" + quote(unquote(reference[1:]), safe="/~")
+    return reference
+
+
+def normalize_schema_pointers(schema):
+    pending = [schema]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            if isinstance(current.get("$ref"), str):
+                current["$ref"] = normalize_pointer(current["$ref"])
+            # Visit subschemas, leaving example and literal data intact.
+            pending.extend(DRAFT202012.subresources_of(current))
+
+
+def payload_validator(uri, definitions, check):
     path = check["path"].replace("~", "~0").replace("/", "~1")
-    operation = f"#/paths/{path}/{check['method']}"
+    operation = f"/paths/{path}/{check['method']}"
     if check["kind"] == "request":
         body = "requestBody"
     else:
         body = f"responses/{check['status']}"
-    return f"{operation}/{body}/content/application~1json/schema"
+
+    pointer = "#" + quote(f"{operation}/{body}", safe="/~")
+    resolver = definitions.resolver(base_uri=uri)
+    visited = set()
+    while pointer not in visited:
+        visited.add(pointer)
+        payload = resolver.lookup(pointer).contents
+        if "$ref" not in payload:
+            normalize_schema_pointers(payload["content"]["application/json"]["schema"])
+            schema = {"$ref": uri + pointer + "/content/application~1json/schema"}
+            return Draft202012Validator(schema, registry=definitions)
+        pointer = normalize_pointer(payload["$ref"])
+        if not pointer.startswith("#"):
+            raise ValueError("Expected a local OpenAPI payload reference")
+    raise ValueError("Cyclic OpenAPI payload reference")
 
 
 def matches_diagnostic(error, diagnostic):
@@ -80,11 +117,10 @@ def main():
         if status != "incompatible":
             continue
         source, target = (old, new) if check["kind"] == "request" else (new, old)
-        schema = {"$ref": uri + payload_pointer(check)}
         witness = verdict["witness"]
-        Draft202012Validator(schema, registry=source).validate(witness)
+        payload_validator(uri, source, check).validate(witness)
         diagnostic = verdict["diagnostic"]
-        errors = Draft202012Validator(schema, registry=target).iter_errors(witness)
+        errors = payload_validator(uri, target, check).iter_errors(witness)
         assert any(matches_diagnostic(error, diagnostic) for error in errors), check
         print(f"{check['method'].upper()} {check['path']} {json.dumps(diagnostic, ensure_ascii=False)}")
     print("Verified both GitHub REST manifests and all three counterexamples and diagnostics.")

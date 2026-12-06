@@ -56,7 +56,18 @@ fn compile_object(
       _ => check_annotation(key, value)
     }
   }
-  minimum = minimum.max(required.length().to_int64())
+  object_shape(required, properties, additional, minimum, maximum)
+}
+
+///|
+fn object_shape(
+  required : Map[String, Unit],
+  properties : Map[String, CompiledSchema],
+  additional : CompiledSchema,
+  minimum : Int64,
+  maximum : Int64?,
+) -> ObjectShape {
+  let minimum = minimum.max(required.length().to_int64())
   let name_capacity = if has_value(additional) {
     None
   } else {
@@ -66,8 +77,11 @@ fn compile_object(
         count += 1L
       }
     }
-    maximum = Some(count.min(maximum.unwrap_or(count)))
     Some(count)
+  }
+  let maximum = match name_capacity {
+    Some(count) => Some(count.min(maximum.unwrap_or(count)))
+    None => maximum
   }
   let mut inhabited = minimum <= maximum.unwrap_or(minimum)
   for name, _ in required {
@@ -85,6 +99,49 @@ fn compile_object(
     name_capacity,
     inhabited,
   }
+}
+
+///|
+fn compile_object_all_of(
+  branches : Array[Json],
+  depth : Int32,
+  work : Ref[Int32],
+) -> ObjectShape raise SchemaIssue {
+  let required : Map[String, Unit] = Map([])
+  let properties : Map[String, CompiledSchema] = Map([])
+  let mut minimum = 0L
+  let mut maximum = None
+  let limit = "object allOf work limit exceeded"
+  spend_schema_work(work, branches.length(), reason=limit)
+  for branch in branches {
+    guard compile_shape(branch, depth + 1, work)
+      is { non_null: Record(shape), accepts_null: false, } else {
+      raise Unsupported("multi-branch allOf requires non-null object branches")
+    }
+    guard shape.additional is { non_null: AnyNonNull, accepts_null: true, } else {
+      raise Unsupported(
+        "object allOf requires unrestricted additionalProperties",
+      )
+    }
+    spend_schema_work(work, shape.required.length(), reason=limit)
+    spend_schema_work(work, shape.properties.length(), reason=limit)
+    for name, schema in shape.properties {
+      if properties.contains(name) {
+        raise Unsupported(
+          "object allOf applies multiple rules to property \{name}",
+        )
+      }
+      properties[name] = schema
+    }
+    for name, _ in shape.required {
+      required[name] = ()
+    }
+    minimum = minimum.max(shape.minimum)
+    if shape.maximum is Some(upper) {
+      maximum = Some(upper.min(maximum.unwrap_or(upper)))
+    }
+  }
+  object_shape(required, properties, all_values, minimum, maximum)
 }
 
 ///|

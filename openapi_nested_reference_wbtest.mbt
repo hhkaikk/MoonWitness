@@ -60,6 +60,39 @@ test "resolves a shared component in multiple object fields" {
 }
 
 ///|
+test "resolves annotated schema references and checks their target rules" {
+  let payload : Json = {
+    "type": "object",
+    "required": ["status"],
+    "properties": {
+      "status": {
+        "$ref": "#/components/schemas/Status",
+        "description": "Order status",
+      },
+    },
+  }
+  let old = openapi_with_components(payload, {
+    "Status": { "type": "string", "enum": ["paid", "pending"] },
+  })
+  let next = openapi_with_components(payload, {
+    "Status": { "type": "string", "enum": ["paid"] },
+  })
+  assert_eq(
+    compare_openapi_detailed(old, next, "/orders", "post", Request).to_json(),
+    (
+      {
+        "status": "incompatible",
+        "witness": { "status": "pending" },
+        "diagnostic": { "instancePath": "/status", "keyword": "enum" },
+      } : Json),
+  )
+  assert_eq(
+    compare_openapi(next, old, "/orders", "post", Request).to_json(),
+    ({ "status": "compatible" } : Json),
+  )
+}
+
+///|
 test "resolves local references in integer composition and additional property schemas" {
   let payload : Json = {
     "type": "object",
@@ -167,6 +200,11 @@ test "declines nested references with an external target, a sibling or a changed
     { "$ref": "https://example.com/quantity" },
     { "$ref": "#/components/schemas/Missing" },
     { "$ref": "#/components/schemas/Quantity", "minimum": 3 },
+    { "$ref": "#/components/schemas/Quantity", "description": false },
+    {
+      "$ref": "#/components/schemas/Quantity",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+    },
     {
       "type": "object",
       "$id": "https://example.com/new-base",

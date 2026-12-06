@@ -69,11 +69,28 @@ test "format annotations preserve a witness for a length change" {
 }
 
 ///|
+test "schema metadata does not restrict accepted strings" {
+  let annotated =
+    #|{"type":"string","example":{"$ref":"example data"},"readOnly":true,"writeOnly":false,"contentEncoding":"base64","contentMediaType":"image/png"}
+  let plain = "{\"type\":\"string\"}"
+  for (source, target) in [(annotated, plain), (plain, annotated)] {
+    assert_eq(
+      compare_schemas(source, target).to_json(),
+      ({ "status": "compatible" } : Json),
+    )
+  }
+}
+
+///|
 test "declines malformed annotations and an unsupported format-assertion dialect" {
   for
     (schema, keyword) in [
       ("{\"type\":\"string\",\"format\":true}", "format"),
       ("{\"type\":\"string\",\"examples\":\"sample\"}", "examples"),
+      ("{\"type\":\"string\",\"readOnly\":\"yes\"}", "readOnly"),
+      ("{\"type\":\"string\",\"writeOnly\":0}", "writeOnly"),
+      ("{\"type\":\"string\",\"contentEncoding\":true}", "contentEncoding"),
+      ("{\"type\":\"string\",\"contentMediaType\":[]}", "contentMediaType"),
       (
         "{\"$schema\":\"https://example.com/assert-format\",\"type\":\"string\",\"format\":\"date\"}",
         "$schema",

@@ -2,8 +2,6 @@
 
 MoonWitness 是一个用 MoonBit 实现的 JSON Schema 包含关系求解库。第一个应用是检查 OpenAPI 3.1 请求体和响应体的兼容性，并在发现不兼容变更时，生成可用独立校验器复验的 JSON 反例。
 
-当前版本为开发原型。
-
 ## 要解决的问题
 
 假设旧版下单接口接受 1 到 100 件商品。新版把合法数量分成 1–50 和 52–100 两段。`{"quantity":51}` 就是一个反例：旧版接受，新版拒绝。若第二段从 51 开始，新旧范围相同。
@@ -17,7 +15,11 @@ moon run cmd/cli -- request examples/orders-old.json examples/orders-new.json /o
 ```
 
 ```json
-{"status":"incompatible","witness":{"quantity":51}}
+{
+  "status": "incompatible",
+  "witness": {"quantity": 51},
+  "diagnostic": {"instancePath": "/quantity", "keyword": "anyOf"}
+}
 ```
 
 多字段示例中，新版删除了自提选项。检查结果会给出完整的旧请求，包含必须填写的 `sku` 和 `quantity`，以及触发不兼容的 `shipping.method`。
@@ -27,7 +29,11 @@ moon run cmd/cli -- request examples/orders-shipping-old.json examples/orders-sh
 ```
 
 ```json
-{"status":"incompatible","witness":{"sku":"A17","quantity":1,"shipping":{"method":"pickup"}}}
+{
+  "status": "incompatible",
+  "witness": {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}},
+  "diagnostic": {"instancePath": "/shipping/method", "keyword": "enum"}
+}
 ```
 
 旧版允许备注取 `null`、新版只接受字符串时，可以复现这个变更：
@@ -37,7 +43,11 @@ moon run cmd/cli -- request examples/orders-note-old.json examples/orders-note-n
 ```
 
 ```json
-{"status":"incompatible","witness":{"notify":false,"note":null}}
+{
+  "status": "incompatible",
+  "witness": {"notify": false, "note": null},
+  "diagnostic": {"instancePath": "/note", "keyword": "type"}
+}
 ```
 
 如果新版把备注的 `maxLength` 从 200 缩到 100，同一个检查会生成一份包含 101 个 `a` 的旧请求，定位在 `note` 字段。
@@ -53,7 +63,11 @@ moon run cmd/cli -- request examples/orders-components-old.json examples/orders-
 ```
 
 ```json
-{"status":"incompatible","witness":{"backupShipping":{"method":"courier"},"shipping":{"method":"pickup"}}}
+{
+  "status": "incompatible",
+  "witness": {"backupShipping": {"method": "courier"}, "shipping": {"method": "pickup"}},
+  "diagnostic": {"instancePath": "/shipping/method", "keyword": "enum"}
+}
 ```
 
 批量订单至少要有两条明细。即使只有一条触发新版限制，工具也会补齐另一条，生成能够通过旧版校验的完整请求。
@@ -63,12 +77,18 @@ moon run cmd/cli -- request examples/orders-batch-old.json examples/orders-batch
 ```
 
 ```json
-{"status":"incompatible","witness":{"lines":[{"sku":"A17","quantity":2},{"sku":"A17","quantity":1}]}}
+{
+  "status": "incompatible",
+  "witness": {"lines": [{"sku": "A17", "quantity": 2}, {"sku": "A17", "quantity": 1}]},
+  "diagnostic": {"instancePath": "/lines/0/quantity", "keyword": "const"}
+}
 ```
 
 使用 `schema SOURCE.json TARGET.json` 时检查源 Schema 是否包含于目标 Schema。使用 `request OLD.json NEW.json PATH METHOD` 检查旧请求数据能否被新接口接受。使用 `response OLD.json NEW.json PATH METHOD STATUS` 检查新响应数据能否被旧客户端接受。后两种命令只比较指定位置的 `application/json` 载荷。
 
 退出码分别是 `0` 兼容、`1` 不兼容、`2` 无法判定或输入错误。遇到暂不支持的规则、比较超出工作量预算或反例超出输出预算，会返回带原因的 `unknown`。
+
+`diagnostic.instancePath` 用 JSON Pointer 指向目标 Schema 拒绝的值，空字符串表示反例根部。`keyword` 给出失败的规则。缺少必填属性时，路径指向父对象，`missingProperty` 给出缺失的属性名。响应检查中的目标是旧版响应规则。如果定位超过单独的诊断预算，报告仍会给出判定和反例。
 
 ## 批量检查
 
@@ -87,23 +107,37 @@ moon run cmd/cli -- batch old.json new.json checks.json
 
 每份规范只解析一次。报告按清单顺序返回结果，`summary` 汇总三类判定，`checks` 中每项保留自己的反例或原因。只要有一项不兼容，退出码为 `1`。其余情况下，有无法判定的项时返回 `2`，全部兼容时返回 `0`。
 
-[GitHub Actions 接入示例](examples/github-actions/README.md) 比较 PR 合并后的规范和基准分支上的规范，并将包括反例在内的 JSON 报告保存为附件。
+[GitHub Actions 接入示例](examples/github-actions/README.md) 比较 PR 合并后的规范和基准分支上的规范，在运行摘要中显示失败位置和规则，并将完整 JSON 报告保存为附件。
 
 ## 在 MoonBit 项目中调用
 
-本地使用时，将消费方模块和 MoonWitness 放进同一个 `moon.work`。在消费方的 `moon.mod` 中导入模块 `hhkaikk/moonwitness@0.1.0`，并在它的 `moon.pkg` 中导入包 `hhkaikk/moonwitness`。 [MoonBit 工作区文档](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)
+在消费方工程目录安装发布版本。 [MoonBit 包管理说明](https://docs.moonbitlang.com/zh-cn/stable/toolchain/moon/package-manage-tour.html)
+
+```sh
+moon add hhkaikk/moonwitness@0.1.0
+```
+
+在调用方的 `moon.pkg` 中导入包。
 
 ```moonbit
-fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.Verdict] {
+import {
+  "hhkaikk/moonwitness" @moonwitness,
+}
+```
+
+使用源码时，可将两个工程放进同一个 `moon.work`，在消费方的 `moon.mod` 中声明 `hhkaikk/moonwitness@0.1.0` 依赖。 [MoonBit 工作区文档](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)
+
+```moonbit
+fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.ComparisonReport] {
   let checks : Array[@moonwitness.OpenApiCheck] = [
     { path: "/orders", http_method: "post", payload: @moonwitness.Request },
     { path: "/orders", http_method: "post", payload: @moonwitness.Response("201") },
   ]
-  @moonwitness.compare_openapi_batch(old_spec, new_spec, checks)
+  @moonwitness.compare_openapi_batch_detailed(old_spec, new_spec, checks)
 }
 ```
 
-核心库也可以脱离 OpenAPI 使用。`compare_schemas(source, target)` 接收两份 JSON Schema，判断源规则允许的数据是否都能通过目标规则。
+核心库也可以脱离 OpenAPI 使用。`compare_schemas_detailed(source, target)` 接收两份 JSON Schema，返回判定与可选的拒绝诊断。`compare_schemas`、`compare_openapi` 和 `compare_openapi_batch` 返回 `Verdict`。
 
 ## 当前支持范围
 
@@ -149,3 +183,7 @@ moon run cmd/cli -- batch github-2022-11-28.json github-2026-03-10.json examples
 ```sh
 python tools/verify_public_examples.py _build/js/debug/build/cmd/cli/cli.js github-2022-11-28.json github-2026-03-10.json
 ```
+
+## 许可证
+
+[Apache-2.0](LICENSE)

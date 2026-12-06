@@ -48,12 +48,12 @@ fn parse_checks(
 ///|
 fn check_result(
   check : @moonwitness.OpenApiCheck,
-  verdict : @moonwitness.Verdict,
+  report : @moonwitness.ComparisonReport,
 ) -> Json {
   let result : Map[String, Json] = {
     "path": Json::string(check.path),
     "method": Json::string(check.http_method),
-    "verdict": verdict.to_json(),
+    "verdict": report.to_json(),
   }
   match check.payload {
     Request => result["kind"] = Json::string("request")
@@ -72,7 +72,7 @@ fn run_batch(
   manifest : String,
 ) -> CommandResult raise InputError {
   let checks = parse_checks(input(manifest))
-  let verdicts = @moonwitness.compare_openapi_batch(
+  let reports = @moonwitness.compare_openapi_batch_detailed(
     input(old),
     input(next),
     checks,
@@ -81,13 +81,13 @@ fn run_batch(
   let mut incompatible = 0
   let mut unknown = 0
   let results = []
-  for index, verdict in verdicts {
-    match verdict {
+  for index, report in reports {
+    match report.verdict {
       Compatible => compatible += 1
       Incompatible(_) => incompatible += 1
       Unknown(_) => unknown += 1
     }
-    results.push(check_result(checks[index], verdict))
+    results.push(check_result(checks[index], report))
   }
   let (status, exit_code) = if incompatible > 0 {
     ("incompatible", 1)

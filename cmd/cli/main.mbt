@@ -52,12 +52,12 @@ fn print_usage() -> Unit {
 }
 
 ///|
-fn run(args : Array[String]) -> @moonwitness.Verdict raise InputError {
+fn run(args : Array[String]) -> @moonwitness.ComparisonReport raise InputError {
   match args {
     [_, _, "schema", source, target] =>
-      @moonwitness.compare_schemas(input(source), input(target))
+      @moonwitness.compare_schemas_detailed(input(source), input(target))
     [_, _, "request", old, next, path, http_method] =>
-      @moonwitness.compare_openapi(
+      @moonwitness.compare_openapi_detailed(
         input(old),
         input(next),
         path,
@@ -65,25 +65,29 @@ fn run(args : Array[String]) -> @moonwitness.Verdict raise InputError {
         Request,
       )
     [_, _, "response", old, next, path, http_method, status] =>
-      @moonwitness.compare_openapi(
+      @moonwitness.compare_openapi_detailed(
         input(old),
         input(next),
         path,
         http_method,
         Response(status),
       )
-    _ => @moonwitness.Unknown("invalid arguments; use --help for usage")
+    _ =>
+      {
+        verdict: Unknown("invalid arguments; use --help for usage"),
+        diagnostic: None,
+      }
   }
 }
 
 ///|
-fn single_result(verdict : @moonwitness.Verdict) -> CommandResult {
-  let exit_code = match verdict {
+fn single_result(report : @moonwitness.ComparisonReport) -> CommandResult {
+  let exit_code = match report.verdict {
     Compatible => 0
     Incompatible(_) => 1
     Unknown(_) => 2
   }
-  { output: verdict.to_json(), exit_code, }
+  { output: report.to_json(), exit_code, }
 }
 
 ///|
@@ -100,7 +104,7 @@ fn main {
     }
   } catch {
     CannotRead(reason) | InvalidChecks(reason) =>
-      single_result(@moonwitness.Unknown(reason))
+      single_result({ verdict: Unknown(reason), diagnostic: None, })
   }
   println(result.output.stringify())
   set_exit_code(result.exit_code)

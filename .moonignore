@@ -1,0 +1,5 @@
+/.codex-attachments/
+/_build/
+/.mooncakes/
+/target/
+__pycache__/

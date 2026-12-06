@@ -17,6 +17,29 @@ pub fn Verdict::to_json(self : Verdict) -> Json {
 }
 
 ///|
+/// A comparison and an optional location where the target rejects its witness.
+pub(all) struct ComparisonReport {
+  verdict : Verdict
+  diagnostic : RejectionDiagnostic?
+}
+
+///|
+pub fn ComparisonReport::to_json(self : ComparisonReport) -> Json {
+  let result = self.verdict.to_json()
+  if result is Object(fields) && self.diagnostic is Some(diagnostic) {
+    let details : Map[String, Json] = {
+      "instancePath": Json::string(diagnostic.instance_path),
+      "keyword": Json::string(diagnostic.keyword),
+    }
+    if diagnostic.missing_property is Some(name) {
+      details["missingProperty"] = Json::string(name)
+    }
+    fields["diagnostic"] = Json::object(details)
+  }
+  result
+}
+
+///|
 priv suberror SchemaIssue {
   Unsupported(String)
 }
@@ -740,12 +763,46 @@ fn compare_values(source : Json, target : Json) -> Verdict raise SchemaIssue {
 }
 
 ///|
-/// Check inclusion for two standalone JSON Schema documents.
-pub fn compare_schemas(source : String, target : String) -> Verdict {
-  compare_values(
+fn compare_values_report(
+  source : Json,
+  target : Json,
+  include_diagnostic : Bool,
+) -> ComparisonReport raise SchemaIssue {
+  let verdict = compare_values(source, target)
+  let diagnostic = if include_diagnostic && verdict is Incompatible(witness) {
+    diagnose_rejection(target, witness)
+  } else {
+    None
+  }
+  { verdict, diagnostic, }
+}
+
+///|
+fn compare_schema_report(
+  source : String,
+  target : String,
+  include_diagnostic : Bool,
+) -> ComparisonReport {
+  compare_values_report(
     parse_document(source, "source"),
     parse_document(target, "target"),
+    include_diagnostic,
   ) catch {
-    Unsupported(reason) => Unknown(reason)
+    Unsupported(reason) => { verdict: Unknown(reason), diagnostic: None, }
   }
+}
+
+///|
+/// Check inclusion for two standalone JSON Schema documents.
+pub fn compare_schemas(source : String, target : String) -> Verdict {
+  compare_schema_report(source, target, false).verdict
+}
+
+///|
+/// Compare standalone schemas and locate a failing rule in the target.
+pub fn compare_schemas_detailed(
+  source : String,
+  target : String,
+) -> ComparisonReport {
+  compare_schema_report(source, target, true)
 }

@@ -264,17 +264,18 @@ fn compare_openapi_check(
   old_document : PreparedOpenApi,
   new_document : PreparedOpenApi,
   check : OpenApiCheck,
-) -> Verdict {
+  include_diagnostic : Bool,
+) -> ComparisonReport {
   try {
     validate_openapi_check(check)
     let old = extract_payload(old_document, check, "old document")
     let next = extract_payload(new_document, check, "new document")
     match check.payload {
-      Request => compare_values(old, next)
-      Response(_) => compare_values(next, old)
+      Request => compare_values_report(old, next, include_diagnostic)
+      Response(_) => compare_values_report(next, old, include_diagnostic)
     }
   } catch {
-    Unsupported(reason) => Unknown(reason)
+    Unsupported(reason) => { verdict: Unknown(reason), diagnostic: None, }
   }
 }
 
@@ -293,6 +294,24 @@ pub fn compare_openapi(
     prepare_openapi(old_document, "old document"),
     prepare_openapi(new_document, "new document"),
     { path, http_method, payload, },
+    false,
+  ).verdict
+}
+
+///|
+/// Compare a payload and locate a failing rule in the receiving schema.
+pub fn compare_openapi_detailed(
+  old_document : String,
+  new_document : String,
+  path : String,
+  http_method : String,
+  payload : Payload,
+) -> ComparisonReport {
+  compare_openapi_check(
+    prepare_openapi(old_document, "old document"),
+    prepare_openapi(new_document, "new document"),
+    { path, http_method, payload, },
+    true,
   )
 }
 
@@ -304,10 +323,34 @@ pub fn compare_openapi_batch(
   new_document : String,
   checks : Array[OpenApiCheck],
 ) -> Array[Verdict] {
+  compare_openapi_reports(old_document, new_document, checks, false).map(report => {
+    report.verdict
+  })
+}
+
+///|
+/// Compare a batch and include the target rejection location for each witness.
+pub fn compare_openapi_batch_detailed(
+  old_document : String,
+  new_document : String,
+  checks : Array[OpenApiCheck],
+) -> Array[ComparisonReport] {
+  compare_openapi_reports(old_document, new_document, checks, true)
+}
+
+///|
+fn compare_openapi_reports(
+  old_document : String,
+  new_document : String,
+  checks : Array[OpenApiCheck],
+  include_diagnostic : Bool,
+) -> Array[ComparisonReport] {
   if checks.is_empty() {
     return []
   }
   let old = prepare_openapi(old_document, "old document")
   let next = prepare_openapi(new_document, "new document")
-  checks.map(check => compare_openapi_check(old, next, check))
+  checks.map(check => {
+    compare_openapi_check(old, next, check, include_diagnostic)
+  })
 }

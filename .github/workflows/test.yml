@@ -74,5 +74,15 @@ jobs:
       - name: 复验示例的反例
         run: python tools/verify_example.py _build/js/debug/build/cmd/cli/cli.js
 
+      - name: 验证 PR 兼容性摘要
+        run: |
+          report="$RUNNER_TEMP/moonwitness-report.json"
+          status=0
+          node _build/js/debug/build/cmd/cli/cli.js batch examples/orders-old.json examples/orders-new.json examples/github-actions/moonwitness-checks.json > "$report" || status=$?
+          test "$status" -eq 1
+          node tools/github_actions_summary.mjs "$report"
+          grep -Fq '&#47;quantity' "$GITHUB_STEP_SUMMARY"
+          grep -Fq 'anyOf' "$GITHUB_STEP_SUMMARY"
+
       - name: 运行差分验证
         run: python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js

@@ -4,9 +4,11 @@
 2. 将 [示例检查清单](moonwitness-checks.json) 放到 `openapi/moonwitness-checks.json`，按需填写你的路径、请求方法和响应状态键。
 3. 将 [示例工作流](openapi-compatibility.yml) 复制到 `.github/workflows/openapi-compatibility.yml`。如果换用其他文件路径，同步修改工作流中的 `OPENAPI_PATH`、`CHECKS_PATH` 和 `pull_request.paths`。
 
-工作流从 PR 的 `base.sha` 读取旧规范，从 GitHub 生成的测试合并提交读取新规范和检查清单。它使用只读仓库权限、固定提交的 MoonWitness 和固定版本的 MoonBit。有意调整检查清单时，请和 API 变更一起审查。 [GitHub 的 `pull_request` 事件说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
+工作流从 PR 的 `base.sha` 读取旧规范，从 GitHub 生成的测试合并提交读取新规范和检查清单。它使用只读仓库权限、带版本的 MoonWitness 和固定版本的 MoonBit。有意调整检查清单时，请和 API 变更一起审查。 [GitHub 的 `pull_request` 事件说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
-示例中的 `MOONWITNESS_REVISION` 指向已公开且支持 `batch` 的提交。要使用组合规则、对象属性数量等较新的求解功能，请在目标版本的代码可下载后，把该变量替换为包含所需功能的 40 位提交 SHA。MoonWitness 检出步骤的 `ref` 会读取这个变量。
+`MOONWITNESS_REVISION` 默认使用 `refs/tags/v0.1.0`。也可以把它替换为 MoonWitness 仓库中可下载的 40 位提交 SHA，该提交需要包含批量 CLI 和 `tools/github_actions_summary.mjs`。
+
+打开 Actions 运行页的 **Summary** 可查看三类判定的计数。摘要列出前 25 项不兼容或无法判定的检查，显示方法、路径、请求或响应状态键，以及可用的 JSON Pointer、关键字、缺失属性或无法判定的原因。根位置显示 `根（空 JSON Pointer）`，较长字段会截断。 [GitHub Actions 运行摘要说明](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary)
 
 从一次运行的 **Artifacts** 下载 `moonwitness-report`，其中的 `moonwitness-report.json` 保留判定、反例和无法判定的原因。文件默认保留 7 天。
 

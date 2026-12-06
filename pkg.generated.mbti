@@ -10,11 +10,23 @@ pub fn compare_openapi(String, String, String, String, Payload) -> Verdict
 
 pub fn compare_openapi_batch(String, String, Array[OpenApiCheck]) -> Array[Verdict]
 
+pub fn compare_openapi_batch_detailed(String, String, Array[OpenApiCheck]) -> Array[ComparisonReport]
+
+pub fn compare_openapi_detailed(String, String, String, String, Payload) -> ComparisonReport
+
 pub fn compare_schemas(String, String) -> Verdict
+
+pub fn compare_schemas_detailed(String, String) -> ComparisonReport
 
 // Errors
 
 // Types and methods
+pub(all) struct ComparisonReport {
+  verdict : Verdict
+  diagnostic : RejectionDiagnostic?
+}
+pub fn ComparisonReport::to_json(Self) -> @json.Json
+
 pub(all) struct OpenApiCheck {
   path : String
   http_method : String
@@ -24,6 +36,12 @@ pub(all) struct OpenApiCheck {
 pub(all) enum Payload {
   Request
   Response(String)
+}
+
+pub(all) struct RejectionDiagnostic {
+  instance_path : String
+  keyword : String
+  missing_property : String?
 }
 
 pub(all) enum Verdict {

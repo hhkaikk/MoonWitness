@@ -22,7 +22,7 @@ jobs:
     env:
       OPENAPI_PATH: openapi/openapi.json
       CHECKS_PATH: openapi/moonwitness-checks.json
-      MOONWITNESS_REVISION: 14a360a8739a523bbf921cd21acfd1aaf4b71d08
+      MOONWITNESS_REVISION: refs/tags/v0.1.0
     steps:
       - name: 检出 PR 的测试合并提交
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -101,10 +101,15 @@ jobs:
           [[ -s "$report" ]] || input_error 'CLI 未生成报告，请查看运行日志。'
           case "$status" in
             0) echo '清单中的 OpenAPI 载荷均兼容。' ;;
-            1) echo '::error::发现不兼容变更，请查看 JSON 报告中的反例。' ;;
-            2) echo '::error::存在无法判定的检查或输入错误，请查看 JSON 报告中的原因。' ;;
+            1) echo '::error::发现不兼容变更，请查看运行摘要或 JSON 报告。' ;;
+            2) echo '::error::存在无法判定的检查或输入错误，请查看运行摘要或 JSON 报告。' ;;
           esac
           exit "$status"
+
+      - name: 写入兼容性摘要
+        if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}
+        working-directory: moonwitness
+        run: node tools/github_actions_summary.mjs "$RUNNER_TEMP/moonwitness-report.json"
 
       - name: 保留 JSON 报告
         if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}

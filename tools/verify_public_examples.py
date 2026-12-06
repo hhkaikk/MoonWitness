@@ -26,6 +26,16 @@ def payload_pointer(check):
     return f"{operation}/{body}/content/application~1json/schema"
 
 
+def matches_diagnostic(error, diagnostic):
+    path = "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in error.absolute_path)
+    if path != diagnostic["instancePath"] or error.validator != diagnostic["keyword"]:
+        return False
+    if error.validator == "required":
+        missing = diagnostic.get("missingProperty")
+        return missing in error.validator_value and missing not in error.instance
+    return "missingProperty" not in diagnostic
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
@@ -60,10 +70,11 @@ def main():
         schema = {"$ref": uri + payload_pointer(check)}
         witness = verdict["witness"]
         Draft202012Validator(schema, registry=source).validate(witness)
-        target_error = next(Draft202012Validator(schema, registry=target).iter_errors(witness), None)
-        assert target_error is not None, check
-        print(f"{check['method'].upper()} {check['path']} fails the target's {target_error.validator} rule.")
-    print("Verified both GitHub REST manifests and all three counterexamples.")
+        diagnostic = verdict["diagnostic"]
+        errors = Draft202012Validator(schema, registry=target).iter_errors(witness)
+        assert any(matches_diagnostic(error, diagnostic) for error in errors), check
+        print(f"{check['method'].upper()} {check['path']} {json.dumps(diagnostic, ensure_ascii=False)}")
+    print("Verified both GitHub REST manifests and all three counterexamples and diagnostics.")
 
 
 if __name__ == "__main__":

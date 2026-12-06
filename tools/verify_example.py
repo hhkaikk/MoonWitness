@@ -88,6 +88,11 @@ def check_batch(entry, directory):
             assert result["verdict"]["status"] == expected_outcome, result
             if expected_outcome == "incompatible":
                 assert result["verdict"]["witness"] == {"quantity": 51}, result
+                assert result["verdict"]["diagnostic"] == {
+                    "instancePath": "/quantity", "keyword": "anyOf",
+                }, result
+            else:
+                assert "diagnostic" not in result["verdict"], result
 
     for invalid in ("[]", '["not an object"]', json.dumps([{**response, "status": 201}])):
         manifest.write_text(invalid, encoding="utf-8")
@@ -100,7 +105,7 @@ def check_batch(entry, directory):
     assert len(report["checks"]) == 400
 
 
-def check_order_witness(entry, case, expected):
+def check_order_witness(entry, case, expected, instance_path, keyword):
     old_path = ROOT / "examples" / f"orders-{case}-old.json"
     new_path = ROOT / "examples" / f"orders-{case}-new.json"
     validators = []
@@ -114,7 +119,11 @@ def check_order_witness(entry, case, expected):
     old, new = validators
 
     result = check_request(entry, old_path, new_path, 1)
-    assert result == {"status": "incompatible", "witness": expected}, result
+    assert result == {
+        "status": "incompatible",
+        "witness": expected,
+        "diagnostic": {"instancePath": instance_path, "keyword": keyword},
+    }, result
     assert old.is_valid(result["witness"])
     assert not new.is_valid(result["witness"])
     assert check_request(entry, new_path, old_path, 0) == {"status": "compatible"}
@@ -136,7 +145,11 @@ def main():
     new = Draft202012Validator(new_schema)
 
     result = check_request(entry, OLD, NEW, 1)
-    assert result == {"status": "incompatible", "witness": {"quantity": 51}}, result
+    assert result == {
+        "status": "incompatible",
+        "witness": {"quantity": 51},
+        "diagnostic": {"instancePath": "/quantity", "keyword": "anyOf"},
+    }, result
     witness = result["witness"]
     assert old.is_valid(witness)
     assert not new.is_valid(witness)
@@ -177,20 +190,27 @@ def main():
 
         check_batch(entry, directory)
 
-    check_order_witness(entry, "shipping", {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}})
-    check_order_witness(entry, "note", {"notify": False, "note": None})
-    check_order_witness(entry, "note-length", {"notify": False, "note": "a" * 101})
+    check_order_witness(
+        entry, "shipping", {"sku": "A17", "quantity": 1, "shipping": {"method": "pickup"}},
+        "/shipping/method", "enum",
+    )
+    check_order_witness(entry, "note", {"notify": False, "note": None}, "/note", "type")
+    check_order_witness(entry, "note-length", {"notify": False, "note": "a" * 101}, "/note", "maxLength")
     check_order_witness(
         entry,
         "components",
         {"shipping": {"method": "pickup"}, "backupShipping": {"method": "courier"}},
+        "/shipping/method",
+        "enum",
     )
     check_order_witness(
         entry,
         "batch",
         {"lines": [{"sku": "A17", "quantity": 2}, {"sku": "A17", "quantity": 1}]},
+        "/lines/0/quantity",
+        "const",
     )
-    print("Verified six request witnesses, batch outcomes, all 100 quantities, the repair, and malformed input handling.")
+    print("Verified six request witnesses and diagnostics, batch outcomes, all 100 quantities, the repair, and malformed input handling.")
 
 
 if __name__ == "__main__":

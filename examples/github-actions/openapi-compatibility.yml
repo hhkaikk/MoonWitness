@@ -23,6 +23,7 @@ jobs:
       OPENAPI_PATH: openapi/openapi.json
       CHECKS_PATH: openapi/moonwitness-checks.json
       MOONWITNESS_REVISION: refs/tags/v0.3.0
+      MOONWITNESS_MODE: strict
     steps:
       - name: 检出 PR 的测试合并提交
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -86,6 +87,11 @@ jobs:
             exit 2
           }
 
+          case "$MOONWITNESS_MODE" in
+            strict|trial) ;;
+            *) input_error 'MOONWITNESS_MODE 只能设为 strict 或 trial。' ;;
+          esac
+
           [[ "$(git -C "$api_repo" rev-parse 'HEAD^1')" == "$BASE_SHA" ]] ||
             input_error '测试合并提交与 PR 基准 SHA 不匹配。'
           git -C "$api_repo" show "$BASE_SHA:$OPENAPI_PATH" > "$inputs/old.json" ||
@@ -99,6 +105,57 @@ jobs:
           status=0
           node "$cli" batch "$inputs/old.json" "$inputs/new.json" "$inputs/checks.json" > "$report" || status=$?
           [[ -s "$report" ]] || input_error 'CLI 未生成报告，请查看运行日志。'
+
+          if [[ "$status" == 2 && "$MOONWITNESS_MODE" == trial ]]; then
+            # v0.3.0 也用 2 表示输入错误，放行前须核对批量报告和共享载荷。
+            if node "$cli" discover "$inputs/old.json" "$inputs/new.json" > "$inputs/discovered.json" &&
+              node --input-type=module - "$report" "$inputs/checks.json" "$inputs/discovered.json" <<'TRIAL_CHECK'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+
+          function selectorKey({ path, method, kind, status }) {
+            assert(typeof path === 'string' && typeof method === 'string');
+            assert(kind === 'request' ? status === undefined
+              : kind === 'response' && typeof status === 'string');
+            return JSON.stringify([path, method, kind, status]);
+          }
+
+          try {
+            const decoder = new TextDecoder('utf-8', { fatal: true });
+            const [report, manifest, discovered] = process.argv.slice(2)
+              .map((file) => JSON.parse(decoder.decode(readFileSync(file))));
+            const { status, checks, summary } = report;
+            assert.equal(status, 'unknown');
+            assert(Array.isArray(checks) && Array.isArray(manifest) && Array.isArray(discovered));
+            assert.equal(checks.length, manifest.length);
+
+            const candidates = new Set(discovered.map(selectorKey));
+            let unknown = 0;
+            for (const [index, check] of checks.entries()) {
+              const selector = selectorKey(check);
+              assert.equal(selector, selectorKey(manifest[index]));
+              assert(candidates.has(selector));
+              if (check.verdict?.status === 'compatible') continue;
+              assert.equal(check.verdict?.status, 'unknown');
+              assert(typeof check.verdict.reason === 'string' && check.verdict.reason.length > 0);
+              unknown += 1;
+            }
+            assert(unknown > 0);
+            assert.equal(summary?.compatible, checks.length - unknown);
+            assert.equal(summary?.incompatible, 0);
+            assert.equal(summary?.unknown, unknown);
+          } catch {
+            process.exitCode = 1;
+          }
+          TRIAL_CHECK
+            then
+              echo '::warning::存在需人工复核的载荷，请查看运行摘要或 JSON 报告。'
+              exit 0
+            fi
+            echo '::error::规范、检查清单或报告未通过试用模式核对，请查看运行摘要或 JSON 报告。'
+            exit 2
+          fi
+
           case "$status" in
             0) echo '清单中的 OpenAPI 载荷均兼容。' ;;
             1) echo '::error::发现不兼容变更，请查看运行摘要或 JSON 报告。' ;;

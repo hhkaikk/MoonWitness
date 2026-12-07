@@ -1,0 +1,8 @@
+[
+  {
+    "path": "/automations/{automation_id}/runs/{run_id}",
+    "method": "get",
+    "kind": "response",
+    "status": "200"
+  }
+]

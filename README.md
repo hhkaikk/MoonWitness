@@ -4,11 +4,11 @@ MoonWitness 帮你在 API 发版前发现可能影响旧客户端的变更。它
 
 核心是一个用 MoonBit 实现的 JSON Schema 包含关系求解库。也可以在其他 MoonBit 项目里直接调用它，比较配置文件和 JSON 数据格式的规则变更。
 
-[技术与来源说明](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/technical-notes.md) · [真实规范覆盖率](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/openapi-coverage.md) · [与 oasdiff 的对照实验](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/oasdiff-comparison.md)
+[在线演示](https://hhkaikk.github.io/MoonWitness/) · [技术与来源说明](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/technical-notes.md) · [真实规范覆盖率](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/openapi-coverage.md) · [与 oasdiff 的对照实验](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/oasdiff-comparison.md)
 
 ## 快速复现
 
-准备好 MoonBit 工具链和 Node.js 后，在仓库根目录复跑申报书中的三个场景。
+网页演示可以直接对比两个场景及其修正版。以下命令可在装有 MoonBit 工具链和 Node.js 的环境里从仓库根目录复跑。 [在线演示](https://hhkaikk.github.io/MoonWitness/)
 
 ### 后端发版前检查旧请求
 
@@ -210,6 +210,8 @@ python -m pip install jsonschema==4.26.0
 python tools/verify_example.py _build/js/debug/build/cmd/cli/cli.js
 python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 ```
+
+用 `node tools/build_playground.mjs` 可以在 `_build/playground-site` 生成网页演示。它调用同一套 MoonBit 求解器。用 `node tools/verify_playground.mjs` 可验证生成的浏览器模块对两个案例及其修正版的判定。
 
 示例脚本用独立的 JSON Schema 2020-12 校验器复验三个申报场景。它会穷举订单数量、验证新旧响应对 `pending` 的处理，并核对拆分前后的配置规则。它也复验嵌套字段、可空备注、字符串长度、组件引用和批量明细的反例。差分脚本用固定种子生成规则，穷举能区分这些规则的代表值，并用同一校验器复验每个反例。
 

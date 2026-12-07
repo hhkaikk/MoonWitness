@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101521">
+    <meta name="description" content="在浏览器里用 MoonWitness 检查 OpenAPI 兼容性并生成可复验的 JSON 反例。">
+    <title>MoonWitness · API 兼容性演示</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <header class="header">
+      <div class="container header-inner">
+        <a class="brand" href="./"><span class="moon" aria-hidden="true"></span>MoonWitness</a>
+        <nav aria-label="项目链接">
+          <a href="https://github.com/hhkaikk/MoonWitness">源码</a>
+          <a href="https://github.com/hhkaikk/MoonWitness/tree/main/examples/github-actions">接入 CI</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="intro" aria-labelledby="title">
+        <h1 id="title">API 改了，<br>旧客户端还接得住吗？</h1>
+        <p>在浏览器里比较两版 OpenAPI 3.1 规范，把可能出错的请求或响应变成一份可复验的 JSON。</p>
+      </section>
+
+      <section class="workbench" aria-label="兼容性演示">
+        <div class="workbench-toolbar">
+          <div class="case-switch" role="group" aria-label="选择示例">
+            <button type="button" data-case="orders" aria-pressed="true" disabled>订单请求</button>
+            <button type="button" data-case="sdk" aria-pressed="false" disabled>SDK 响应</button>
+          </div>
+          <code class="endpoint" id="endpoint">POST /orders</code>
+        </div>
+        <div class="workbench-columns">
+          <section class="source-panel" aria-labelledby="case-title">
+            <h2 id="case-title">拆分订单数量区间</h2>
+            <p id="case-description">新版把 1–100 拆成两段，漏掉了 51。</p>
+
+            <div class="rule-pair" id="rule-pair" hidden>
+              <div class="rule">
+                <h3>旧版规则</h3>
+                <pre><code id="old-rule"></code></pre>
+              </div>
+              <div class="rule">
+                <h3 id="target-label">新版规则</h3>
+                <pre><code id="new-rule"></code></pre>
+              </div>
+            </div>
+          </section>
+
+          <section class="result-panel" aria-labelledby="result-title">
+            <div class="result-header">
+              <h2 id="result-title">检查结果</h2>
+              <span class="verdict" id="verdict" data-status="loading" role="status">正在加载</span>
+            </div>
+            <p id="result-note">正在准备 MoonBit 求解器和示例规范。</p>
+            <div id="counterexample" hidden>
+              <h3>反例</h3>
+              <pre class="witness"><code id="witness"></code></pre>
+              <dl class="diagnostic" id="diagnostic" hidden>
+                <div>
+                  <dt>失败位置</dt>
+                  <dd><code id="instance-path"></code></dd>
+                </div>
+                <div>
+                  <dt>校验规则</dt>
+                  <dd><code id="keyword"></code></dd>
+                </div>
+              </dl>
+            </div>
+            <div class="actions" role="group" aria-label="运行比较">
+              <button type="button" id="run-original" aria-pressed="true" disabled>检查原变更</button>
+              <button type="button" id="run-fixed" aria-pressed="false" disabled>检查修正版</button>
+            </div>
+            <noscript><p>启用 JavaScript 后可以运行演示。</p></noscript>
+          </section>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <a href="https://github.com/hhkaikk/MoonWitness/blob/main/README.md#快速复现">命令行复跑</a>
+        <a href="https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/oasdiff-comparison.md">真实案例与对照实验</a>
+        <a href="./LICENSE.txt">许可证</a>
+        <a href="./MoonBit-core-NOTICE.txt">MoonBit Core 声明</a>
+      </footer>
+    </main>
+  </body>
+</html>

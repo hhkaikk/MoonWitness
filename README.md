@@ -1,6 +1,8 @@
 # MoonWitness
 
-MoonWitness 是一个用 MoonBit 实现的 JSON Schema 包含关系求解库。第一个应用是检查 OpenAPI 3.1 请求体和响应体的兼容性，并在发现不兼容变更时，生成可用独立校验器复验的 JSON 反例。
+MoonWitness 帮你在 API 发版前发现可能影响旧客户端的变更。它比较新旧两份 OpenAPI 3.1 JSON 规范，检查旧请求还能不能被新版接收、新响应能不能通过旧版校验。发现不兼容时，它会给出一份可复验的 JSON，帮助你在 CI 里定位失败位置和规则。
+
+核心是一个用 MoonBit 实现的 JSON Schema 包含关系求解库。也可以在其他 MoonBit 项目里直接调用它，比较配置文件和 JSON 数据格式的规则变更。
 
 [技术与来源说明](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/technical-notes.md) · [真实规范覆盖率](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/openapi-coverage.md) · [与 oasdiff 的对照实验](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/oasdiff-comparison.md)
 

@@ -15,9 +15,10 @@ MoonWitness 把兼容性检查写成一个集合问题。只要能找到一份 J
 ## 如何独立复验
 
 - 示例脚本把 CLI 返回的反例交给 Python 的 `Draft202012Validator`，分别检查源 Schema 接受、目标 Schema 拒绝，并核对订单修复及配置改写的结果。 [示例脚本](../tools/verify_example.py)
-- 差分脚本用固定种子生成 Schema 对，对每组使用能区分所生成规则的代表值，并复验 MoonWitness 给出的具体反例。GitHub Actions 运行这两套脚本，也在 JavaScript 和 Wasm GC 后端运行单元测试。 [差分脚本](../tools/verify_differential.py) · [CI 配置](https://github.com/hhkaikk/MoonWitness/blob/v0.2.0/.github/workflows/test.yml)
+- 差分脚本用固定种子生成 Schema 对，对每组使用能区分所生成规则的代表值，并复验 MoonWitness 给出的具体反例。GitHub Actions 运行这两套脚本，也在 JavaScript 和 Wasm GC 后端运行单元测试。 [差分脚本](../tools/verify_differential.py) · [CI 配置](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/.github/workflows/test.yml)
 - 真实规范的检查脚本使用固定版本的 GitHub REST 规范，核对候选清单、两组批量判定和三个响应反例，并与独立校验器给出的失败位置和关键字对照。 [真实规范检查](../tools/verify_public_examples.py) · [复现步骤](../README.md#github-rest-api-验证)
 - 覆盖率脚本会跑完 `discover` 生成的候选，统计可判定的比例和 `unknown` 的原因，并独立复验所有反例。 [固定样本与复现命令](openapi-coverage.md)
+- 对照实验使用同一对 OpenAPI 文件运行 MoonWitness 和 oasdiff，列出相同载荷位置的报告与复验结果。 [对照结果与命令](oasdiff-comparison.md)
 
 ## 来源与许可证
 

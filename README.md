@@ -2,7 +2,7 @@
 
 MoonWitness 是一个用 MoonBit 实现的 JSON Schema 包含关系求解库。第一个应用是检查 OpenAPI 3.1 请求体和响应体的兼容性，并在发现不兼容变更时，生成可用独立校验器复验的 JSON 反例。
 
-[技术与来源说明](docs/technical-notes.md) · [真实 OpenAPI 规范的判定覆盖率](docs/openapi-coverage.md)
+[技术与来源说明](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/technical-notes.md) · [真实规范覆盖率](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/openapi-coverage.md) · [与 oasdiff 的对照实验](https://github.com/hhkaikk/MoonWitness/blob/v0.3.0/docs/oasdiff-comparison.md)
 
 ## 快速复现
 
@@ -160,10 +160,10 @@ moon run cmd/cli -- batch old.json new.json checks.json
 
 ## 在 MoonBit 项目中调用
 
-在消费方工程目录安装与 GitHub `v0.2.0` 对应的包。 [Mooncakes 包](https://mooncakes.io/docs/hhkaikk/moonwitness@0.2.0) · [GitHub Release](https://github.com/hhkaikk/MoonWitness/releases/tag/v0.2.0) · [MoonBit 包管理说明](https://docs.moonbitlang.com/zh-cn/stable/toolchain/moon/package-manage-tour.html)
+在消费方工程目录安装与 GitHub `v0.3.0` 对应的包。 [Mooncakes 包](https://mooncakes.io/docs/hhkaikk/moonwitness@0.3.0) · [GitHub Release](https://github.com/hhkaikk/MoonWitness/releases/tag/v0.3.0) · [MoonBit 包管理说明](https://docs.moonbitlang.com/zh-cn/stable/toolchain/moon/package-manage-tour.html)
 
 ```sh
-moon add hhkaikk/moonwitness@0.2.0
+moon add hhkaikk/moonwitness@0.3.0
 ```
 
 在调用方的 `moon.pkg` 中导入包。
@@ -174,7 +174,7 @@ import {
 }
 ```
 
-使用源码时，可将两个工程放进同一个 `moon.work`，在消费方的 `moon.mod` 中声明 `hhkaikk/moonwitness@0.2.0` 依赖。 [MoonBit 工作区文档](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)
+使用源码时，可将两个工程放进同一个 `moon.work`，在消费方的 `moon.mod` 中声明 `hhkaikk/moonwitness@0.3.0` 依赖。 [MoonBit 工作区文档](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)
 
 ```moonbit
 fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.ComparisonReport] {
@@ -189,8 +189,6 @@ fn check_orders(old_spec : String, new_spec : String) -> Array[@moonwitness.Comp
 可以调用 `discover_openapi_checks(old_spec, new_spec)` 获取候选检查项，筛选后交给批量 API。核心库也可以脱离 OpenAPI 使用。`compare_schemas_detailed(source, target)` 接收两份 JSON Schema，返回判定与可选的拒绝诊断。`compare_schemas`、`compare_openapi` 和 `compare_openapi_batch` 返回 `Verdict`。
 
 ## 当前支持范围
-
-以下以当前源码为准。 [已发布的 v0.2.0 支持范围](https://github.com/hhkaikk/MoonWitness/blob/v0.2.0/README.md#当前支持范围)
 
 - **整数**。支持有界和无界区间、开闭边界、`enum`、`const`、`anyOf` 和 `allOf`。数字常量接受绝对值不超过 9007199254740991 的十进制整数写法。组合规则最多下探 64 层，区间处理超过求解预算时会返回 `unknown`。
 - **字符串、布尔值和空值**。支持通过 `enum` 或 `const` 限定取值。字符串支持 `minLength` 和 `maxLength`，按 Unicode 码点计数。`😀` 算一个码点，由 `e` 和组合重音组成的 `é` 算两个码点。长度上下界接受 0 到 9007199254740991 的十进制整数字面量。`pattern` 会返回 `unknown`。

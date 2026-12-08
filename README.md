@@ -8,7 +8,7 @@ MoonWitness 帮你在 API 发版前发现可能影响旧客户端的变更。它
 
 ## 快速复现
 
-网页演示可以直接对比两个场景及其修正版。以下命令可在装有 MoonBit 工具链和 Node.js 的环境里从仓库根目录复跑。 [在线演示](https://hhkaikk.github.io/MoonWitness/)
+网页可直接对比两个示例及其修正版。选择「检查我的 API」，可粘贴或选择新旧两份 OpenAPI 3.1 JSON，筛选同一个接口的 JSON 请求或响应，查看并下载检查报告。规范由浏览器本地读取和求解。 [在线演示](https://hhkaikk.github.io/MoonWitness/)
 
 ### 后端发版前检查旧请求
 
@@ -211,7 +211,7 @@ python tools/verify_example.py _build/js/debug/build/cmd/cli/cli.js
 python tools/verify_differential.py _build/js/debug/build/cmd/cli/cli.js
 ```
 
-用 `node tools/build_playground.mjs` 可以在 `_build/playground-site` 生成网页演示。它调用同一套 MoonBit 求解器。用 `node tools/verify_playground.mjs` 可验证生成的浏览器模块对两个案例及其修正版的判定。
+用 `node tools/build_playground.mjs` 可以在 `_build/playground-site` 生成网页。它调用 CLI 使用的 MoonBit 接口发现与求解逻辑。`node tools/verify_playground.mjs` 会复验示例、修正版和接口发现。可以下载固定版本的公开规范，在网页里复跑三条历史变更。 [公开 PR 复跑说明](docs/playground-public-cases.md)
 
 示例脚本用独立的 JSON Schema 2020-12 校验器复验三个申报场景。它会穷举订单数量、验证新旧响应对 `pending` 的处理，并核对拆分前后的配置规则。它也复验嵌套字段、可空备注、字符串长度、组件引用和批量明细的反例。差分脚本用固定种子生成规则，穷举能区分这些规则的代表值，并用同一校验器复验每个反例。
 

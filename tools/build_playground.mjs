@@ -48,7 +48,7 @@ const cases = {
 
 await mkdir(destination, { recursive: true });
 await Promise.all([
-  ...["index.html", "styles.css", "app.mjs"].map((filename) => (
+  ...["index.html", "styles.css", "app.mjs", "custom-check.mjs", "solver.worker.mjs"].map((filename) => (
     copyFile(join(root, "playground", filename), join(destination, filename))
   )),
   copyFile(
